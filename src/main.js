@@ -12,6 +12,7 @@ import { applyShapeChange } from './math/motion.js'
 import { LinesRenderer } from './render/linesRenderer.js'
 import { PlanesRenderer } from './render/planesRenderer.js'
 import { createPanel } from './ui/panel.js'
+import { createMathPanel } from './ui/mathPanel.js'
 import { FpsMeter } from './ui/fps.js'
 
 // ---------------------------------------------------------------------------
@@ -105,6 +106,7 @@ function rebuildShape() {
     if (match) r.angle = match.angle
   }
   if (panel) panel.setShapeChangeEnabled(state.dim > 3)
+  mathPanel.update(state)
   applyMode(state.mode)
 }
 
@@ -172,6 +174,16 @@ function advanceSpaceRotation(dtSeconds) {
   objectGroup.rotation.y += SPACE_ROTATION_Y_SPEED * dtSeconds
 }
 
+// The math drawer lives outside #ui. Its own close button and Escape key call
+// back here, so the panel's button label always matches.
+const mathPanel = createMathPanel({
+  onChange: (open, restoreFocus) => {
+    panel.setMathOpen(open)
+    if (restoreFocus) panel.focusMathButton()
+  },
+})
+document.body.appendChild(mathPanel.el)
+
 panel = createPanel({
   shapes: SHAPES,
   state,
@@ -200,6 +212,7 @@ panel = createPanel({
   onMode: (mode) => applyMode(mode),
   onProjection: (projection) => {
     state.projection = projection
+    mathPanel.update(state)
     projectAndUpdate()
   },
   onRotateToggle: (on) => {
@@ -208,6 +221,8 @@ panel = createPanel({
   onShapeChangeToggle: (on) => {
     setShapeChanging(on)
   },
+  onMathToggle: () => mathPanel.toggle(),
+  mathPanelId: mathPanel.el.id,
 })
 document.getElementById('ui').appendChild(panel.el)
 

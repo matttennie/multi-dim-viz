@@ -3,45 +3,48 @@
 Auto-generated structural summary. Regenerate with:
     python3 scripts/generate-repo-map.py
 
-Heuristic extraction (regex exports + import-graph PageRank). 12 source files across ['src', 'scripts', 'tests'].
+Heuristic extraction (regex exports + import-graph PageRank). 15 source files across ['src', 'scripts', 'tests'].
 
 ## Most-depended-on files (PageRank · inbound imports)
 
-- `src/geometry/shapes.js`  (in:4)  — GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
-- `src/render/colors.js`  (in:2)  — colorForAxis, dominantAxis, dominantAxisOfFace
-- `src/math/ndmath.js`  (in:4)  — makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
-- `src/math/motion.js`  (in:2)  — applyShapeChange
+- `src/render/colors.js`  (in:3)  — colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
+- `src/geometry/shapes.js`  (in:5)  — GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
+- `src/math/ndmath.js`  (in:5)  — PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
+- `src/math/explain.js`  (in:2)  — TORUS, SPHERE, MOBIUS, coilTerm, explainShape, binom
+- `src/math/motion.js`  (in:3)  — HIDDEN_DEPTH_PULSE, applyShapeChange
 - `src/render/linesRenderer.js`  (in:1)  — LinesRenderer
 - `src/render/planesRenderer.js`  (in:1)  — PlanesRenderer
 - `src/ui/fps.js`  (in:1)  — FpsMeter
+- `src/ui/mathPanel.js`  (in:1)  — MATH_PANEL_ID, createMathPanel
 - `src/ui/panel.js`  (in:1)  — createPanel
-- `scripts/bench-geometry.js`  (in:0)  — 
-- `src/main.js`  (in:0)  — 
 
 ## Structure by directory
+
+### src/render/
+- colors.js  (103 loc): colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
+- linesRenderer.js  (103 loc): LinesRenderer
+- planesRenderer.js  (128 loc): PlanesRenderer
 
 ### src/geometry/
 - shapes.js  (719 loc): GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
 
-### src/render/
-- colors.js  (100 loc): colorForAxis, dominantAxis, dominantAxisOfFace
-- linesRenderer.js  (103 loc): LinesRenderer
-- planesRenderer.js  (128 loc): PlanesRenderer
-
 ### src/math/
-- ndmath.js  (155 loc): makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
-- motion.js  (35 loc): applyShapeChange
+- ndmath.js  (158 loc): PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
+- explain.js  (791 loc): TORUS, SPHERE, MOBIUS, coilTerm, explainShape, binom
+- motion.js  (35 loc): HIDDEN_DEPTH_PULSE, applyShapeChange
 
 ### src/ui/
 - fps.js  (26 loc): FpsMeter
-- panel.js  (457 loc): createPanel
+- mathPanel.js  (251 loc): MATH_PANEL_ID, createMathPanel
+- panel.js  (482 loc): createPanel
 
 ### scripts/
-- bench-geometry.js  (38 loc)
+- bench-geometry.js  (48 loc)
 
 ### src/
-- main.js  (348 loc)
+- main.js  (363 loc)
 
 ### tests/
-- geometry.test.js  (228 loc)
+- explain.test.js  (330 loc)
+- geometry.test.js  (270 loc)
 - motion.test.js  (87 loc)

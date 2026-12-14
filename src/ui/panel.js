@@ -4,6 +4,8 @@
  * createPanel(options) -> {
  *   el,                 // the root HTMLElement to append into #ui
  *   setFps(value),      // update the FPS readout
+ *   setMathOpen(open),  // sync the "Show the math" button with the drawer
+ *   focusMathButton(),  // hand focus back after the drawer closes
  * }
  *
  * options = {
@@ -12,6 +14,8 @@
  *   onShape(value), onDim(value), onSides(value),
  *   onMode('lines'|'planes'), onProjection('perspective'|'orthographic'),
  *   onRotateToggle(boolean), onShapeChangeToggle(boolean),
+ *   onMathToggle(),            // the math button was pressed
+ *   mathPanelId: string,       // id of the drawer the button controls
  * }
  */
 import { shapeLimits } from '../geometry/shapes.js'
@@ -27,6 +31,8 @@ export function createPanel(options) {
     onProjection,
     onRotateToggle,
     onShapeChangeToggle,
+    onMathToggle,
+    mathPanelId,
   } = options
 
   const el = document.createElement('div')
@@ -166,6 +172,20 @@ export function createPanel(options) {
   })
   el.append(row('Projection', projWrap))
 
+  // --- Math drawer toggle --------------------------------------------------
+  el.append(divider())
+  const mathBtn = document.createElement('button')
+  mathBtn.type = 'button'
+  mathBtn.className = 'panel__btn'
+  mathBtn.setAttribute('aria-controls', mathPanelId)
+  const setMathOpen = (open) => {
+    mathBtn.textContent = open ? 'Hide the math' : 'Show the math'
+    mathBtn.setAttribute('aria-expanded', String(open))
+  }
+  setMathOpen(false)
+  mathBtn.addEventListener('click', () => onMathToggle())
+  el.append(mathBtn)
+
   const hint = document.createElement('div')
   hint.className = 'hint'
   hint.textContent = 'Drag to rotate · scroll/pinch to zoom'
@@ -189,6 +209,10 @@ export function createPanel(options) {
       shapeChangeRow.classList.toggle('panel__row--disabled', !on)
     },
     syncShape,
+    setMathOpen,
+    focusMathButton() {
+      mathBtn.focus()
+    },
   }
 }
 

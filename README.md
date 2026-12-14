@@ -33,7 +33,7 @@ Then open the URL Vite prints (usually http://127.0.0.1:5173/).
 
 `npm run build` gives you a self-contained bundle in `dist/` that any static
 host can serve, including from a subdirectory. If you host a copy, keep
-`THIRD-PARTY-NOTICES.txt` next to it. That is the Three.js license notice.
+`THIRD-PARTY-NOTICES.txt` next to it. That holds the Three.js and KaTeX license notices.
 
 ## Controls (top-right panel)
 
@@ -47,6 +47,7 @@ host can serve, including from a subdirectory. If you host a copy, keep
 | **Rotate**         | Toggles rigid rotation in ordinary visible space.                                                                                                                                                                     |
 | **Shape Change**   | Toggles the higher-dimensional morph: rotations through the hidden axes plus a depth pulse. Off at 3 dimensions or below (nothing hidden to morph). Turning it off puts the shape back to its plain, undeformed view. |
 | **Projection**     | Perspective (the nested, telescoping look) vs Orthographic (flat and parallel).                                                                                                                                       |
+| **Show the math**  | Opens the Math drawer on the left: plain-language equations for the current shape and projection, with the counts checked against the real geometry. Close it with the x or Escape.                                   |
 
 - **Drag** (mouse or touch) to rotate the view. Dragging turns Rotate off. If
   you fling it fast while Rotate is off, it hands motion back to auto-rotate
@@ -131,19 +132,23 @@ src/
   geometry/shapes.js    N-D shape generation (vertices / edges / faces)
   math/ndmath.js        N-D rotation + projection
   math/motion.js        Shape Change morph logic (hidden-depth pulse)
+  math/explain.js       plain-language math text for the current shape
   render/colors.js      dimension -> color mapping
   render/linesRenderer.js   edges as colored line segments
   render/planesRenderer.js  faces as lit translucent surfaces
   ui/panel.js           the top-right control panel
+  ui/mathPanel.js       the Math drawer (renders explain.js with KaTeX)
   ui/fps.js             rolling FPS meter
   style.css
 tests/
   geometry.test.js      shape invariants, budgets, closed-form math checks
   motion.test.js        morph plane ownership and deformation contracts
+  explain.test.js       Math drawer TeX renders, and its counts and curve
+                        equations match the real geometry
 scripts/
   bench-geometry.js     CPU-side worst-case rotate/project benchmark
 public/
-  THIRD-PARTY-NOTICES.txt   ships with the build (Three.js license notice)
+  THIRD-PARTY-NOTICES.txt   ships with the build (Three.js and KaTeX license notices)
 ```
 
 `.claude/skills/` has a recipe that AI coding agents use to check changes
@@ -189,8 +194,8 @@ Small, focused changes are easiest to review.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled Three.js is also MIT-licensed, and
-its notice ships with the build in
+MIT, see [LICENSE](LICENSE). The bundled Three.js and KaTeX are also MIT-licensed, and
+their notices ship with the build in
 [`public/THIRD-PARTY-NOTICES.txt`](public/THIRD-PARTY-NOTICES.txt).
 
 Made by [Matthew Tennie](https://matthewtennie.com)
