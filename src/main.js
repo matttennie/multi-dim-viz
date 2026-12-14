@@ -2,7 +2,12 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 
 import { buildShape, SHAPES, shapeLimits } from './geometry/shapes.js'
-import { rotatePoints, projectTo3D, makeAutoRotations } from './math/ndmath.js'
+import {
+  rotatePoints,
+  projectTo3D,
+  makeAutoRotations,
+  PROJECT_DISTANCE,
+} from './math/ndmath.js'
 import { applyShapeChange } from './math/motion.js'
 import { LinesRenderer } from './render/linesRenderer.js'
 import { PlanesRenderer } from './render/planesRenderer.js'
@@ -12,7 +17,6 @@ import { FpsMeter } from './ui/fps.js'
 // ---------------------------------------------------------------------------
 // Application state
 // ---------------------------------------------------------------------------
-const PROJECT_DISTANCE = 3 // viewing distance used per N-D perspective collapse
 const DEFAULT_DIM = 3
 const MANUAL_DRAG_PX = 6
 const FLING_PX_PER_SECOND = 850

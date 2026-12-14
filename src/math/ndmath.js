@@ -43,6 +43,9 @@
 // ratio irrational, so the combined morph never visibly repeats. With
 // BASE_SPEED = 0.235 every resulting speed lands in a gentle
 // ~0.075 .. ~0.235 rad/s range.
+// Viewing distance used per N-D perspective collapse (see projectTo3D).
+export const PROJECT_DISTANCE = 3
+
 const BASE_SPEED = 0.235
 const SPEED_FACTORS = [
   1.0, //       0.235 rad/s  — familiar primary spin

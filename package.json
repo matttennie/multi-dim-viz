@@ -38,6 +38,7 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
+    "katex": "^0.19.1",
     "three": "^0.185.1"
   }
 }

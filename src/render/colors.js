@@ -37,11 +37,14 @@ const HIGHER_AXIS_COLORS = {
  * on every call so callers can safely mutate it without affecting the palette.
  */
 export function colorForAxis(axisIndex) {
-  const hex =
-    axisIndex >= 3 && axisIndex <= 7
-      ? HIGHER_AXIS_COLORS[axisIndex]
-      : BASE_AXIS_COLOR
-  return new THREE.Color(hex)
+  return new THREE.Color(axisHex(axisIndex))
+}
+
+/** The palette entry for an axis as a hex string (used by the Math panel). */
+export function axisHex(axisIndex) {
+  return axisIndex >= 3 && axisIndex <= 7
+    ? HIGHER_AXIS_COLORS[axisIndex]
+    : BASE_AXIS_COLOR
 }
 
 /**

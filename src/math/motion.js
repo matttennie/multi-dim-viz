@@ -11,7 +11,7 @@
 
 // Amplitude of the hidden-depth pulse: hidden coordinates breathe by ±28%,
 // which telescopes the projected nesting without touching x/y/z orientation.
-const HIDDEN_DEPTH_PULSE = 0.28
+export const HIDDEN_DEPTH_PULSE = 0.28
 
 /**
  * Hidden-depth pulse: scale each hidden coordinate by a slow sine of `phase`,
