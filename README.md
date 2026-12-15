@@ -162,7 +162,7 @@ scripts/
   perf-probe.js         browser-side frame-timing probe for the dev server
   generate-repo-map.py  regenerates .repo-map, a structural summary of the code
 docs/
-  design/math-drawer.md design note for the Math drawer (plus a static mockup)
+  design/math-drawer.md design note for the Math drawer
   screenshots/          images used in this README
   roadmap.md            planned work
 public/
@@ -200,14 +200,6 @@ resolution. It climbs back once frames are on time again
 - **Normalization.** Every shape is centered and scaled to about a unit
   radius, so all the shapes and dimensions fit the same view without
   stretching.
-
-## More screenshots
-
-There are more in [`docs/screenshots/`](docs/screenshots/): the tesseract in
-lines and planes, the round 3D torus, an 8D coiled torus, the Möbius strip,
-the 8-cube in perspective and orthographic, a 5-simplex, a 4D cross-polytope,
-an octagonal prism, a sphere, the dimension-colored planes, and the shape
-dropdown.
 
 ## Contributing
 

@@ -45,6 +45,3 @@ Each shape's drawer has these sections, in order:
 - `src/ui/mathPanel.js` renders it with KaTeX.
 - `src/ui/mathDiagrams.js` lays out the SVG diagrams.
 - `tests/explain.test.js` checks the numbers against the real geometry.
-
-`math-drawer-mockup.html` in this folder is an early static mockup of the
-drawer for the 4D hypercube.
