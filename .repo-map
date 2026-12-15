@@ -32,10 +32,10 @@ Heuristic extraction (regex exports + import-graph PageRank). 19 source files ac
 ### src/math/
 - ndmath.js  (158 loc): PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
 - motion.js  (35 loc): HIDDEN_DEPTH_PULSE, applyShapeChange
-- explain.js  (1182 loc): TORUS, MOBIUS, explainShape
+- explain.js  (1178 loc): TORUS, MOBIUS, explainShape
 
 ### src/ui/
-- mathDiagrams.js  (605 loc): layoutDiagram, renderDiagram
+- mathDiagrams.js  (619 loc): layoutDiagram, renderDiagram
 - fps.js  (26 loc): FpsMeter
 - mathPanel.js  (284 loc): MATH_PANEL_ID, createMathPanel
 - panel.js  (483 loc): createPanel
