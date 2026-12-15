@@ -3,20 +3,20 @@
 Auto-generated structural summary. Regenerate with:
     python3 scripts/generate-repo-map.py
 
-Heuristic extraction (regex exports + import-graph PageRank). 16 source files across ['src', 'scripts', 'tests'].
+Heuristic extraction (regex exports + import-graph PageRank). 19 source files across ['src', 'scripts', 'tests'].
 
 ## Most-depended-on files (PageRank · inbound imports)
 
 - `src/geometry/shapes.js`  (in:7)  — GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
 - `src/render/colors.js`  (in:4)  — colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
 - `src/math/ndmath.js`  (in:7)  — PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
+- `src/render/adaptiveResolution.js`  (in:2)  — RESOLUTION_LEVELS, createAdaptiveResolution
 - `src/math/motion.js`  (in:3)  — HIDDEN_DEPTH_PULSE, applyShapeChange
 - `src/math/explain.js`  (in:2)  — TORUS, MOBIUS, explainShape
 - `src/ui/mathDiagrams.js`  (in:2)  — layoutDiagram, renderDiagram
 - `src/render/linesRenderer.js`  (in:1)  — LinesRenderer
 - `src/render/planesRenderer.js`  (in:1)  — PlanesRenderer
 - `src/ui/fps.js`  (in:1)  — FpsMeter
-- `src/ui/mathPanel.js`  (in:1)  — MATH_PANEL_ID, createMathPanel
 
 ## Structure by directory
 
@@ -25,8 +25,9 @@ Heuristic extraction (regex exports + import-graph PageRank). 16 source files ac
 
 ### src/render/
 - colors.js  (103 loc): colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
+- adaptiveResolution.js  (165 loc): RESOLUTION_LEVELS, createAdaptiveResolution
 - linesRenderer.js  (103 loc): LinesRenderer
-- planesRenderer.js  (128 loc): PlanesRenderer
+- planesRenderer.js  (317 loc): PlanesRenderer
 
 ### src/math/
 - ndmath.js  (158 loc): PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
@@ -37,15 +38,17 @@ Heuristic extraction (regex exports + import-graph PageRank). 16 source files ac
 - mathDiagrams.js  (605 loc): layoutDiagram, renderDiagram
 - fps.js  (26 loc): FpsMeter
 - mathPanel.js  (284 loc): MATH_PANEL_ID, createMathPanel
-- panel.js  (482 loc): createPanel
+- panel.js  (483 loc): createPanel
 
 ### scripts/
 - bench-geometry.js  (48 loc)
+- perf-probe.js  (173 loc)
 
 ### src/
-- main.js  (363 loc)
+- main.js  (432 loc)
 
 ### tests/
+- adaptiveResolution.test.js  (321 loc)
 - explain.test.js  (348 loc)
 - geometry.test.js  (270 loc)
 - motion.test.js  (87 loc)

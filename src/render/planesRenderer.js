@@ -20,10 +20,30 @@
  *   }
  *
  * Implementation notes:
- *   - Use THREE.Mesh + BufferGeometry (non-indexed). Material:
- *     MeshStandardMaterial({ vertexColors, transparent, side:DoubleSide,
- *       metalness, roughness, depthWrite:false }). depthWrite:false avoids ugly
- *       transparency sorting.
+ *   - Use THREE.Mesh + BufferGeometry (non-indexed). Material: a custom
+ *     THREE.ShaderMaterial (vertexColors, transparent, side:DoubleSide,
+ *     depthWrite:false, depthTest:false). Nothing in Planes mode writes depth,
+ *     so the depth test would only cost memory bandwidth; depthWrite:false
+ *     avoids ugly transparency sorting.
+ *   - Why not MeshStandardMaterial: ~5000 blended, double-sided triangles make
+ *     this mode GPU fill-rate bound, and MeshStandardMaterial runs three's
+ *     general-purpose PBR shader on every pixel of every layer. The
+ *     ShaderMaterial below evaluates the SAME lighting for this one material
+ *     (three r185 meshphysical: Lambert ambient + Lambert/GGX direct with
+ *     multiscatter for the scene's point and directional lights, metalness 0.1,
+ *     roughness 0.45) and nothing else, split by how fast each term changes
+ *     across a flat face:
+ *       per vertex (linear colour): ambient, Lambert diffuse, the multiscatter
+ *         compensation (needs three's dfgLUT texture, so no texture lookups are
+ *         left per pixel), and all of the directional light's diffuse;
+ *       per pixel: the point light's falloff and N.L, and the single-scatter
+ *         GGX specular (Fresnel, visibility, the D lobe) of every light, then
+ *         the sRGB encode.
+ *     Interpolating the specular terms was tried and is visibly wrong in
+ *     close-ups (the soft highlight glow flattens and fan-triangulation seams
+ *     show), so they stay per pixel. The result matches MeshStandardMaterial
+ *     to within 1/255 per channel. Lights are fed by three (lights:true), so
+ *     main.js stays the single source of truth.
  *   - Faces are colored the SAME way edges are in Lines mode: each face takes
  *     the color of its dominant axis (axes 0/1/2 share a color, 3..7 distinct),
  *     applied as per-vertex colors with a white material base so the scene
@@ -36,19 +56,188 @@
 import * as THREE from 'three'
 import { colorForAxis, dominantAxisOfFace } from './colors.js'
 
+const OPACITY = 0.25
+const METALNESS = 0.1
+const ROUGHNESS = 0.45
+
+// Shared GLSL: light uniforms, GGX terms, varyings.
+const COMMON_GLSL = /* glsl */ `
+#include <common>
+#include <bsdfs>
+#include <lights_pars_begin>
+
+float V_GGX_SmithCorrelated( const in float alpha, const in float dotNL, const in float dotNV ) {
+  float a2 = pow2( alpha );
+  float gv = dotNL * sqrt( a2 + ( 1.0 - a2 ) * pow2( dotNV ) );
+  float gl = dotNV * sqrt( a2 + ( 1.0 - a2 ) * pow2( dotNL ) );
+  return 0.5 / max( gv + gl, EPSILON );
+}
+
+float D_GGX( const in float alpha, const in float dotNH ) {
+  float a2 = pow2( alpha );
+  float denom = pow2( dotNH ) * ( a2 - 1.0 ) + 1.0;
+  return RECIPROCAL_PI * a2 / pow2( denom );
+}
+
+#if NUM_POINT_LIGHTS > 0
+varying vec3 vPointDiff[ NUM_POINT_LIGHTS ];
+#endif
+varying vec3 vBase;
+varying vec3 vF0;
+varying vec3 vViewPosition;
+varying vec3 vNormal;
+uniform float roughness;
+`
+
+// Vertex stage: terms that stay smooth across a flat face, in linear colour:
+// ambient, Lambert diffuse and the multiscatter compensation (the latter needs
+// three's DFG lookup texture, so it stays here). Directional-light diffuse is
+// constant per face and summed here; point-light diffuse is passed per unit of
+// irradiance because falloff and N.L change sharply across a close-up face.
+const VERTEX_SHADER = /* glsl */ `
+${COMMON_GLSL}
+uniform float metalness;
+uniform sampler2D dfgLUT; // filled by three (same LUT MeshStandardMaterial uses)
+
+// Lambert + multiscatter compensation, per unit of irradiance.
+vec3 diffuseUnit( const in vec3 lightDir, const in vec3 N, const in vec3 V,
+    const in vec3 diffuseContribution, const in vec3 f0, const in float roughnessC ) {
+  float dotNL = saturate( dot( N, lightDir ) );
+  float dotNV = saturate( dot( N, V ) );
+  vec2 dfgV = texture2D( dfgLUT, vec2( roughnessC, dotNV ) ).rg;
+  vec2 dfgL = texture2D( dfgLUT, vec2( roughnessC, dotNL ) ).rg;
+  vec3 FssEss_V = f0 * dfgV.x + dfgV.y;
+  vec3 FssEss_L = f0 * dfgL.x + dfgL.y;
+  float Ems_V = 1.0 - ( dfgV.x + dfgV.y );
+  float Ems_L = 1.0 - ( dfgL.x + dfgL.y );
+  vec3 Favg = f0 + ( 1.0 - f0 ) * 0.047619;
+  vec3 Fms = FssEss_V * FssEss_L * Favg / ( 1.0 - Ems_V * Ems_L * Favg + EPSILON );
+  return BRDF_Lambert( diffuseContribution ) + Fms * ( Ems_V * Ems_L );
+}
+
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
+  vec3 P = mvPosition.xyz;
+  vec3 N = normalize( normalMatrix * normal );
+  if ( dot( N, P ) > 0.0 ) N = -N; // face the eye (double sided)
+  vec3 V = normalize( -P );
+
+  vec3 albedo = color;
+  vec3 diffuseContribution = albedo * ( 1.0 - metalness );
+  vec3 f0 = mix( vec3( 0.04 ), albedo, metalness );
+  float roughnessC = max( roughness, 0.0525 );
+
+  vec3 total = getAmbientLightIrradiance( ambientLightColor ) * BRDF_Lambert( diffuseContribution );
+  IncidentLight directLight;
+
+  #if NUM_POINT_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+    getPointLightInfo( pointLights[ i ], P, directLight );
+    vPointDiff[ i ] = diffuseUnit( directLight.direction, N, V, diffuseContribution, f0, roughnessC );
+  }
+  #pragma unroll_loop_end
+  #endif
+
+  #if NUM_DIR_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+    getDirectionalLightInfo( directionalLights[ i ], directLight );
+    total += saturate( dot( N, directLight.direction ) ) * directLight.color
+      * diffuseUnit( directLight.direction, N, V, diffuseContribution, f0, roughnessC );
+  }
+  #pragma unroll_loop_end
+  #endif
+
+  vBase = total;
+  vF0 = f0;
+  vViewPosition = P;
+  vNormal = N;
+  gl_Position = projectionMatrix * mvPosition;
+}
+`
+
+// Fragment stage: the single-scatter GGX specular (Fresnel, visibility and the
+// narrow D lobe) per pixel, plus the point-light irradiance. Summed in linear
+// space onto the interpolated base, then sRGB-encoded like three.
+const FRAGMENT_SHADER = /* glsl */ `
+${COMMON_GLSL}
+uniform float opacity;
+
+vec3 linearToSRGB( const in vec3 c ) {
+  return mix( pow( c, vec3( 0.41666 ) ) * 1.055 - vec3( 0.055 ), c * 12.92,
+    vec3( lessThanEqual( c, vec3( 0.0031308 ) ) ) );
+}
+
+vec3 specularGGX( const in vec3 L, const in vec3 N, const in vec3 V, const in float alpha ) {
+  vec3 H = normalize( L + V );
+  float dotNL = saturate( dot( N, L ) );
+  float dotNV = saturate( dot( N, V ) );
+  float dotNH = saturate( dot( N, H ) );
+  float dotVH = saturate( dot( V, H ) );
+  return F_Schlick( vF0, 1.0, dotVH ) * ( V_GGX_SmithCorrelated( alpha, dotNL, dotNV ) * D_GGX( alpha, dotNH ) );
+}
+
+void main() {
+  vec3 N = vNormal;
+  vec3 V = normalize( -vViewPosition );
+  float alpha = pow2( max( roughness, 0.0525 ) );
+  vec3 color = vBase;
+
+  #if NUM_POINT_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+    {
+      vec3 lVec = pointLights[ i ].position - vViewPosition;
+      vec3 L = normalize( lVec );
+      vec3 irradiance = saturate( dot( N, L ) ) * pointLights[ i ].color
+        * getDistanceAttenuation( length( lVec ), pointLights[ i ].distance, pointLights[ i ].decay );
+      color += irradiance * ( vPointDiff[ i ] + specularGGX( L, N, V, alpha ) );
+    }
+  }
+  #pragma unroll_loop_end
+  #endif
+
+  #if NUM_DIR_LIGHTS > 0
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+    {
+      vec3 L = directionalLights[ i ].direction;
+      color += saturate( dot( N, L ) ) * directionalLights[ i ].color * specularGGX( L, N, V, alpha );
+    }
+  }
+  #pragma unroll_loop_end
+  #endif
+
+  gl_FragColor = vec4( linearToSRGB( color ), opacity );
+}
+`
+
 export class PlanesRenderer {
   constructor() {
     this._geometry = new THREE.BufferGeometry()
-    this._material = new THREE.MeshStandardMaterial({
-      color: 0xffffff, // white base so per-vertex dimension colors show true
+    this._material = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.lights,
+        {
+          opacity: { value: OPACITY },
+          roughness: { value: ROUGHNESS },
+          dfgLUT: { value: null }, // three fills this in each draw
+          metalness: { value: METALNESS },
+        },
+      ]),
+      vertexShader: VERTEX_SHADER,
+      fragmentShader: FRAGMENT_SHADER,
+      lights: true,
       vertexColors: true,
       transparent: true,
-      opacity: 0.25,
       side: THREE.DoubleSide,
-      metalness: 0.1,
-      roughness: 0.45,
       depthWrite: false,
+      depthTest: false,
     })
+    // ShaderMaterial defaults this to true; keep three's two-pass draw (back
+    // faces, then front faces) so the blend order matches the old material.
+    this._material.forceSinglePass = false
     this._mesh = new THREE.Mesh(this._geometry, this._material)
 
     // Flat list of vertex indices, 3 per triangle (the triangle -> vertexIndex

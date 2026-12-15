@@ -11,6 +11,7 @@ import {
 import { applyShapeChange } from './math/motion.js'
 import { LinesRenderer } from './render/linesRenderer.js'
 import { PlanesRenderer } from './render/planesRenderer.js'
+import { createAdaptiveResolution } from './render/adaptiveResolution.js'
 import { createPanel } from './ui/panel.js'
 import { createMathPanel } from './ui/mathPanel.js'
 import { FpsMeter } from './ui/fps.js'
@@ -39,8 +40,29 @@ const state = {
 // Three.js setup
 // ---------------------------------------------------------------------------
 const canvas = document.getElementById('scene')
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  // On machines with two GPUs (e.g. Intel + Radeon MacBook Pros) the browser
+  // otherwise picks the slow integrated one, which cannot hold 60fps in
+  // Planes mode.
+  powerPreference: 'high-performance',
+})
+
+// The drawing buffer is rendered at maxPixelRatio * resolution.scale. The
+// adaptive controller lowers the scale when frames run late (for example when
+// zooming in makes translucent faces overdraw heavily).
+const MAX_PIXEL_RATIO = 2
+let maxPixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO)
+const resolution = createAdaptiveResolution()
+
+// Set when the controller wants a new scale. Applied just before the next draw.
+let pixelRatioStale = false
+
+function applyPixelRatio() {
+  renderer.setPixelRatio(maxPixelRatio * resolution.scale)
+}
+applyPixelRatio()
 
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0x000000)
@@ -81,6 +103,20 @@ scene.add(objectGroup)
 const linesRenderer = new LinesRenderer()
 const planesRenderer = new PlanesRenderer()
 
+// Dev-only handle for perf and visual checks (see the verify skill). Vite
+// strips this from production builds.
+if (import.meta.env.DEV) {
+  window.__mdv = {
+    THREE,
+    renderer,
+    scene,
+    camera,
+    controls,
+    state,
+    resolution,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Live shape state (rebuilt on dim/sides/type change)
 // ---------------------------------------------------------------------------
@@ -107,11 +143,13 @@ function rebuildShape() {
   }
   if (panel) panel.setShapeChangeEnabled(state.dim > 3)
   mathPanel.update(state)
+  resolution.reset()
   applyMode(state.mode)
 }
 
 function applyMode(mode) {
   state.mode = mode
+  resolution.reset()
   objectGroup.clear()
   activeRenderer = mode === 'planes' ? planesRenderer : linesRenderer
   activeRenderer.build(shape)
@@ -319,6 +357,11 @@ const FRAME_MS = 1000 / 62
 // (where requestAnimationFrame pauses) doesn't teleport the animation.
 const MAX_STEP_MS = 100
 let lastFrame = performance.now()
+let lastRenderedAt = 0 // timestamp of the previous rendered frame
+let nearestDistance = Infinity // closest/last camera distance seen, for the zoom-out hint
+// The FPS label is refreshed at this interval, not on every frame.
+const FPS_LABEL_MS = 250
+let lastFpsLabelAt = 0
 
 function loop(now) {
   requestAnimationFrame(loop)
@@ -336,10 +379,33 @@ function loop(now) {
   advanceShapeChange(dt)
 
   controls.update()
+
+  // Zooming out makes the scene cheaper to draw, so let the resolution try
+  // climbing again soon instead of waiting out a long back-off.
+  const distance = camera.position.distanceTo(controls.target)
+  if (distance > nearestDistance * 1.1) {
+    nearestDistance = distance
+    resolution.reset()
+  } else if (distance < nearestDistance) nearestDistance = distance
+
+  // Changing the pixel ratio clears the canvas, so do it right before a draw,
+  // never after one.
+  if (pixelRatioStale) {
+    pixelRatioStale = false
+    applyPixelRatio()
+  }
   renderer.render(scene, camera)
 
+  if (lastRenderedAt && resolution.frame(now - lastRenderedAt)) {
+    pixelRatioStale = true
+  }
+  lastRenderedAt = now
+
   fps.tick(now)
-  panel.setFps(fps.value)
+  if (now - lastFpsLabelAt >= FPS_LABEL_MS) {
+    lastFpsLabelAt = now
+    panel.setFps(fps.value)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +414,9 @@ function loop(now) {
 function onResize() {
   const w = window.innerWidth
   const h = window.innerHeight
+  maxPixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO)
+  resolution.reset()
+  applyPixelRatio()
   camera.aspect = w / h
   camera.updateProjectionMatrix()
   renderer.setSize(w, h, false)

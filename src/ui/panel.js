@@ -194,7 +194,8 @@ export function createPanel(options) {
   return {
     el,
     setFps(value) {
-      fpsValue.textContent = String(value)
+      const text = String(value)
+      if (fpsValue.textContent !== text) fpsValue.textContent = text
     },
     setRotate(value) {
       rotateSwitch.setChecked(value)
