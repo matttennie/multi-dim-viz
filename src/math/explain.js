@@ -1,5 +1,5 @@
 /**
- * Plain-language math for the Math panel.
+ * Plain-language "how do higher dimensions work" content for the Math panel.
  *
  *   explainShape({ type, dim, sides, projection }) -> {
  *     title    : string,
@@ -11,74 +11,54 @@
  *     { kind:'h',      text }              // small sub-heading
  *     { kind:'p',      text }              // prose; $...$ inline TeX, **bold**, *italic*
  *     { kind:'eq',     tex }               // a display equation
+ *     { kind:'eqread', tex, reading, stack? }  // equation + its plain-English reading
+ *     { kind:'eqlist', items:[tex] }       // a short stack of equations, no readings
+ *     { kind:'diagram', diagram, caption } // a small picture; `diagram` is a spec
+ *                                          // for src/ui/mathDiagrams.js (with `alt`)
  *     { kind:'note',   text }              // smaller aside; $...$ allowed
  *     { kind:'counts', rows:[{ label, tex, why }] }
  *     { kind:'seq',    label, items:[{ dim, value }], current }
  *     { kind:'glossary', items:[{ tex, text }] }
  *
  * Pure data (no DOM, no KaTeX) so it can be tested against the real geometry.
- * The constants below mirror src/geometry/shapes.js and are checked against it
- * in tests/explain.test.js, so the equations shown are the ones being drawn.
+ * Numbers that appear in the prose (counts, perspective sizes) are computed
+ * from buildShape() and the real constants, so they match what is drawn.
+ * The equations are the canonical math ones (a hypercube corner is +-1); the
+ * app shrinks every shape so its farthest point is 1 from the centre, and the
+ * "Reading the picture" section says so and uses the on-screen values.
  */
+import { buildShape, shapeLimits } from '../geometry/shapes.js'
 import { axisHex } from '../render/colors.js'
 import { HIDDEN_DEPTH_PULSE } from './motion.js'
 import { makeAutoRotations, PROJECT_DISTANCE } from './ndmath.js'
 
-export const TORUS = Object.freeze({ R: 0.6, r: 0.3, coilAmp: 0.4 })
-export const SPHERE = Object.freeze({ coilAmp: 0.35 })
+export const TORUS = Object.freeze({ R: 0.6, r: 0.3 })
 export const MOBIUS = Object.freeze({ R: 0.7, halfWidth: 0.32 })
-
-/**
- * The extra "coil" coordinate x_k (1-based, k >= 4) of the torus or sphere:
- * x_k = amp * fn(a*first + b*second), where (first, second) = (u, v) for the
- * torus and (theta, phi) for the sphere. The sphere also multiplies by sin(phi).
- */
-export function coilTerm(k, baseAmp) {
-  const h = k - 3 // 1, 2, 3, ...
-  const amp = baseAmp / Math.sqrt(h)
-  const freq = h + 1
-  // shapes.js uses 0-based axis d = k - 1: odd d -> sin(freq*first + second),
-  // even d -> cos(freq*second - first).
-  return (k - 1) % 2 === 1
-    ? { amp, fn: 'sin', a: freq, b: 1 }
-    : { amp, fn: 'cos', a: -1, b: freq }
-}
 
 export function explainShape({ type, dim, sides, projection }) {
   const n = dim
-  let shape
-  switch (type) {
-    case 'simplex':
-      shape = simplex(n)
-      break
-    case 'crossPolytope':
-      shape = crossPolytope(n)
-      break
-    case 'torus':
-      shape = torus(n)
-      break
-    case 'mobius':
-      shape = mobius()
-      break
-    case 'prism':
-      shape = prism(n, sides)
-      break
-    case 'sphere':
-      shape = sphere(n)
-      break
-    default:
-      shape = hypercube(n)
-  }
-  return {
-    title: shape.title,
-    subtitle: shape.subtitle,
-    sections: [
-      coordinatesSection(n),
-      ...shape.sections,
-      viewSection(n, projection),
-      { heading: 'Reading the symbols', blocks: [glossary(shape.symbols)] },
-    ],
-  }
+  const build = BUILDERS[type] || hypercube
+  const s = shapeLimits(type).usesSides ? sides : shapeLimits(type).sidesMin
+  const shape = build(n, s)
+  const spec = { type: BUILDERS[type] ? type : 'hypercube', sides: s }
+  const turns = n >= 4 && spec.type !== 'mobius'
+  const symbols = [...shape.symbols]
+  if (n >= 4 && projection !== 'orthographic') symbols.push('size')
+  if (turns) symbols.push('trig')
+  const sections = [
+    { heading: `Climbing to ${n}D`, blocks: shape.climb },
+    { heading: 'The shape as an equation', blocks: shape.rule },
+    readingSection(n, spec, projection, shape.name),
+  ]
+  if (turns) sections.push(turningSection(n, spec))
+  sections.push(
+    { heading: shape.patternHeading, blocks: shape.pattern },
+    {
+      heading: 'Symbols',
+      blocks: [glossary([...new Set(symbols)])],
+    },
+  )
+  return { title: shape.title, subtitle: shape.subtitle, sections }
 }
 
 // ---------------------------------------------------------------------------
@@ -98,19 +78,8 @@ function point(n) {
   return `(${axes(n).join(', ')})`
 }
 
-/** "x_4" or "x_4, x_5 and x_6" for prose. */
-function hiddenList(n) {
-  const hidden = []
-  for (let k = 4; k <= n; k++) hidden.push(`$${x(k)}$`)
-  if (hidden.length <= 1) return hidden.join('')
-  return `${hidden.slice(0, -1).join(', ')} and ${hidden[hidden.length - 1]}`
-}
-
-export function binom(n, k) {
-  if (k < 0 || k > n) return 0
-  let r = 1
-  for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i
-  return Math.round(r)
+function range(lo, hi) {
+  return Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => lo + i)
 }
 
 /** Round for display; returns the TeX relation to use (= or ≈) as well. */
@@ -118,6 +87,23 @@ function approx(value, digits = 2) {
   const rounded = Number(value.toFixed(digits))
   const exact = Math.abs(rounded - value) < 1e-9
   return { text: String(rounded), rel: exact ? '=' : '\\approx' }
+}
+
+/** A coordinate label for a diagram: 2 decimals at most, real minus sign. */
+function num(v) {
+  const r = Number(v.toFixed(2))
+  return (r < 0 ? '−' : '') + Math.abs(r)
+}
+
+function pair(a, b) {
+  return `(${num(a)}, ${num(b)})`
+}
+
+function binom(n, k) {
+  if (k < 0 || k > n) return 0
+  let r = 1
+  for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i
+  return Math.round(r)
 }
 
 const ORDINAL_NAMES = {
@@ -134,122 +120,250 @@ const ORDINAL_NAMES = {
 }
 
 function sequence(label, fromDim, toDim, current, valueAt) {
-  const items = []
-  for (let d = fromDim; d <= toDim; d++)
-    items.push({ dim: d, value: valueAt(d) })
+  const items = range(fromDim, toDim).map((d) => ({
+    dim: d,
+    value: valueAt(d),
+  }))
   return { kind: 'seq', label, items, current }
 }
 
+const p = (text) => ({ kind: 'p', text })
+const note = (text) => ({ kind: 'note', text })
+const eqread = (tex, reading, stack = false) => ({
+  kind: 'eqread',
+  tex,
+  reading,
+  stack,
+})
+const diagram = (spec, caption) => ({ kind: 'diagram', diagram: spec, caption })
+
 // ---------------------------------------------------------------------------
-// Shared sections
+// Section 1: climbing
 // ---------------------------------------------------------------------------
 
-function coordinatesSection(n) {
-  const blocks = [
-    {
-      kind: 'p',
-      text:
-        n === 1
-          ? 'A point in 1D is just one number:'
-          : `A point in ${n}D is a list of ${n} numbers, one for each direction:`,
+/** Ladder of the shape from `lo`D up to nD (only the last 5 steps). */
+function ladderBlock({ type, sides, n, lo, names = {}, dashFrom, caption }) {
+  const dims = range(lo, n).slice(-5)
+  const items = dims.map((d) => ({
+    label: `${d}D`,
+    sub: names[d],
+    diagram: {
+      shape: { type, dim: d, sides },
+      dashAxis: dashFrom && d >= dashFrom ? d - 1 : undefined,
     },
-    { kind: 'eq', tex: point(n) },
-  ]
-  if (n >= 4) {
-    blocks.push({
-      kind: 'p',
-      text: `$x_1, x_2, x_3$ are the usual left–right, up–down and near–far. ${hiddenList(n)} ${n === 4 ? 'is a direction' : 'are directions'} at right angles to all of those, which we can't point to. ${n === 4 ? 'It is' : 'They are'} colored to match the edges and faces that run along ${n === 4 ? 'it' : 'them'}.`,
-    })
-  } else {
-    blocks.push({
-      kind: 'p',
-      text: `Every direction here is one you can see, so nothing is hidden.`,
-    })
-  }
-  return { heading: `Points in ${n}D`, blocks }
+  }))
+  const first = dims[0]
+  const alt = `The shape drawn from ${first}D up to ${n}D, one picture per step. The ${n}D step is outlined.`
+  return diagram(
+    { type: 'ladder', items, current: items.length - 1, alt },
+    caption,
+  )
 }
 
-function viewSection(n, projection) {
+/** The "write the address down" part, shared by every shape. */
+function addressBlocks(n, fromDim = Math.max(1, n - 2)) {
+  const blocks = [
+    p(
+      "In numbers, a new direction is just **one more number** in every point's address:",
+    ),
+    {
+      kind: 'eqlist',
+      items: range(fromDim, n).map((d) => `\\text{${d}D:}\\ ${point(d)}`),
+    },
+  ]
+  if (n === 4) {
+    blocks.push(
+      note(
+        "You can't point in the 4th direction, but you can write it down. The math doesn't care whether you can picture it.",
+      ),
+    )
+  } else if (n > 4) {
+    blocks.push(
+      note(
+        `You can't point in the hidden directions $${x(4)}$ to $${x(n)}$, but you can write them down. They're colored to match the edges that run along them. The math doesn't care whether you can picture it.`,
+      ),
+    )
+  } else {
+    blocks.push(note('Every direction here is one you can see.'))
+  }
+  return blocks
+}
+
+/** The standard "climb" section body: move, ladder, then the address. */
+function climbBlocks(n, ladder, move, between = [], lead, lo = 1) {
+  return [
+    p(lead ?? `Every step up uses the same move: **${move}**`),
+    ladder,
+    ...between,
+    ...addressBlocks(n, Math.max(1, lo, n - 2)),
+  ]
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: reading the picture
+// ---------------------------------------------------------------------------
+
+function readingSection(n, spec, projection, name) {
+  const heading = 'Reading the picture'
   const d = PROJECT_DISTANCE
   if (n <= 3) {
     return {
-      heading: 'Getting it onto your screen',
+      heading,
       blocks: [
-        {
-          kind: 'p',
-          text:
-            n === 3
-              ? 'A 3D shape needs no extra math: the 3D renderer draws it the same way any 3D game would.'
-              : `Missing coordinates are set to $0$, so the ${n}D shape sits flat inside ordinary 3D space and is drawn as is.`,
-        },
+        p(
+          n === 3
+            ? 'Nothing is hidden here. All three numbers are directions you can see, so the screen shows the shape itself, with no flattening trick needed.'
+            : `The missing numbers are set to $0$, so the ${n}D shape lies flat inside ordinary 3D space and is drawn as it is.`,
+        ),
       ],
     }
   }
 
-  const planes = makeAutoRotations(n).map(
-    (r) => `(${x(r.i + 1)}, ${x(r.j + 1)})`,
-  )
-  const near = d / (d - 0.5)
-  const far = d / (d + 0.5)
   const blocks = [
-    {
-      kind: 'p',
-      text: 'Two steps turn the hidden coordinates into something you can see: a rotation, then a projection.',
-    },
-    { kind: 'h', text: '1. Rotate (Shape Change)' },
-    {
-      kind: 'p',
-      text: 'In higher dimensions you turn a shape *in a plane* (a pair of axes), not around an axis. Turning by an angle $\\theta$ in the $(x_i, x_j)$ plane changes just those two coordinates:',
-    },
-    {
-      kind: 'eq',
-      tex: "\\begin{aligned} x_i' &= x_i\\cos\\theta - x_j\\sin\\theta \\\\ x_j' &= x_i\\sin\\theta + x_j\\cos\\theta \\end{aligned}",
-    },
-    {
-      kind: 'p',
-      text: `${n}D has $\\binom{${n}}{2} = ${binom(n, 2)}$ such planes. Shape Change turns only the ${planes.length === 1 ? 'plane' : 'planes'} built from the depth axis $x_3$ and the hidden axes, $${planes.join(',\\ ')}$, so hidden coordinates slide into depth instead of spinning the picture. It also gently stretches each hidden coordinate in and out by up to ${Math.round(HIDDEN_DEPTH_PULSE * 100)}%.`,
-    },
-    { kind: 'h', text: '2. Project down to 3D' },
+    p(
+      "A cube drawn on paper looks like a small square inside a big one. The small square isn't smaller, it's the back face, farther away.",
+    ),
+    diagram(
+      {
+        type: 'paper',
+        shape: { type: spec.type, dim: n, sides: spec.sides },
+        projection:
+          projection === 'orthographic' ? 'orthographic' : 'perspective',
+        rightLabel: `${n}D shape on screen`,
+        alt: `A cube flattened onto paper, shown as a small square inside a big square, next to the ${n}D shape flattened onto the screen.`,
+      },
+      `a 3D cube flattened to 2D  →  a ${n}D shape flattened to 3D`,
+    ),
   ]
 
   if (projection === 'orthographic') {
     blocks.push(
-      {
-        kind: 'p',
-        text: 'Orthographic (current): simply drop the hidden coordinates.',
-      },
-      { kind: 'eq', tex: `${point(n)} \\;\\longrightarrow\\; (x_1, x_2, x_3)` },
-      {
-        kind: 'p',
-        text: "It's like a shadow cast by a light infinitely far away. Points that differ only in hidden coordinates land on top of each other.",
-      },
-      {
-        kind: 'note',
-        text: 'Perspective mode instead shrinks or grows each point depending on its hidden coordinates.',
-      },
+      p(
+        `This view is **orthographic**. It skips the sizing and simply drops the hidden numbers, so near and far copies land on top of each other${spec.type === 'hypercube' ? ', and the hypercube looks like a plain cube' : ''}:`,
+      ),
+      eqread(
+        `${point(n)} \\;\\longrightarrow\\; (x_1, x_2, x_3)`,
+        'just forget the hidden numbers: no sizing at all',
+        true,
+      ),
+      note('Switch to perspective to see the hidden numbers turned into size.'),
     )
-  } else {
+    return { heading, blocks }
+  }
+
+  // Perspective: real numbers from the real, normalised geometry.
+  const verts = buildShape(spec.type, n, spec.sides).vertices
+  const hi = Math.max(...verts.map((v) => v[n - 1]))
+  const lo = Math.min(...verts.map((v) => v[n - 1]))
+  const fHi = d / (d - hi)
+  const fLo = d / (d - lo)
+  const hiR = approx(hi)
+  const loR = approx(Math.abs(lo))
+  const fHiR = approx(fHi)
+  const fLoR = approx(fLo)
+  const bigger = Math.round((fHi / fLo - 1) * 100)
+  const xn = x(n)
+
+  blocks.push(
+    p(
+      `The screen does the same one level up. ${n === 4 ? 'The 4th number decides' : 'Each hidden number decides'} how big each point is drawn:`,
+    ),
+    eqread(
+      `f = \\frac{d}{d - x_k}, \\qquad d = ${d}`,
+      'bigger $x_k$ means closer, so drawn bigger',
+      true,
+    ),
+  )
+  if (n >= 5) {
     blocks.push(
-      {
-        kind: 'p',
-        text: `Perspective (current): hidden coordinates become *size*, the way far-away things look smaller. For each hidden axis, from $${x(n)}$ down to $${x(4)}$, every remaining coordinate is multiplied by`,
-      },
-      {
-        kind: 'eq',
-        tex: `f = \\frac{d}{d - x_k}, \\qquad d = ${d}`,
-      },
-      {
-        kind: 'p',
-        text: `and then $x_k$ is dropped. A point with $${x(4)} = 0.5$ gets $f = \\frac{${d}}{${d} - 0.5} = ${near.toFixed(1)}$ (bigger, closer). One with $${x(4)} = -0.5$ gets $f = \\frac{${d}}{${d} + 0.5} \\approx ${far.toFixed(2)}$ (smaller, farther). That is why a 4D hypercube looks like a small cube inside a big one.`,
-      },
-      {
-        kind: 'note',
-        text: 'Orthographic mode instead just drops the hidden coordinates, with no change in size.',
-      },
+      p(
+        `With ${n - 3} hidden numbers, the same sizing is repeated for each of them, from $${xn}$ down to $${x(4)}$. Here is the first one, $${xn}$.`,
+      ),
     )
   }
-  return { heading: 'Getting it onto your screen', blocks }
+  const shrink =
+    spec.type === 'hypercube'
+      ? `First, a plain fact about the app: it shrinks every shape so its farthest corner is 1 from the centre. So this hypercube's corners sit at $\\pm ${hiR.text}$ on screen, not $\\pm 1$.`
+      : `First, a plain fact about the app: it shrinks every shape so its farthest point is 1 from the centre. So here $${xn}$ only runs from $-${loR.text}$ to $${hiR.text}$, not through the numbers in the equation above.`
+  blocks.push(
+    p(shrink),
+    p('Now the real numbers:'),
+    eqread(
+      `${xn} ${hiR.rel} ${hiR.text} \\;\\Rightarrow\\; f = \\frac{${d}}{${d} - ${hiR.text}} ${fHiR.rel} ${fHiR.text}`,
+      spec.type === 'hypercube'
+        ? 'the big outer cube'
+        : 'closer, so drawn bigger',
+      true,
+    ),
+    eqread(
+      `${xn} ${loR.rel} -${loR.text} \\;\\Rightarrow\\; f = \\frac{${d}}{${d} + ${loR.text}} ${fLoR.rel} ${fLoR.text}`,
+      spec.type === 'hypercube'
+        ? 'the small inner cube'
+        : 'farther, so drawn smaller',
+      true,
+    ),
+    p(
+      spec.type === 'hypercube'
+        ? `One looks about ${bigger}% bigger than the other, even though they're the same cube.`
+        : `That's a ${bigger}% difference in size from the near end to the far end.`,
+    ),
+  )
+  return { heading, blocks }
 }
+
+// ---------------------------------------------------------------------------
+// Section 4: when it turns
+// ---------------------------------------------------------------------------
+
+function turningSection(n, spec) {
+  const planes = makeAutoRotations(n).map(
+    (r) => `(${x(r.i + 1)}, ${x(r.j + 1)})`,
+  )
+  const blocks = [
+    p(
+      n === 4
+        ? 'Spin a cube in front of a lamp and its shadow stretches and swaps faces, even though the cube never changes. Shape Change turns the shape in the plane of depth and the 4th number:'
+        : `Spin a cube in front of a lamp and its shadow stretches and swaps faces, even though the cube never changes. Shape Change turns the shape in a chain of planes, $${planes.join(',\\ ')}$, and each one works the same way. Here is the first:`,
+    ),
+    eqread(
+      `\\begin{aligned} x_3' &= x_3\\cos\\theta - ${x(4)}\\sin\\theta \\\\ ${x(4)}' &= x_3\\sin\\theta + ${x(4)}\\cos\\theta \\end{aligned}`,
+      `depth ($x_3$) and $${x(4)}$ trade places as $\\theta$ grows. $x_1$ and $x_2$ don't change, so the shape telescopes in and out instead of spinning left–right`,
+      true,
+    ),
+    diagram(
+      {
+        type: 'strip',
+        shape: { type: spec.type, dim: n, sides: spec.sides },
+        plane: [2, 3],
+        angles: [0, 30, 60, 90],
+        alt: `Four real frames of the ${n}D shape turning in the x3, x4 plane, at 0, 30, 60 and 90 degrees, drawn with the app's perspective.`,
+      },
+      'four real frames of the turn, projected the way the app does',
+    ),
+  ]
+  if (n >= 5) {
+    blocks.push(
+      note(
+        `At ${n}D the other planes in the chain, ${planes
+          .slice(1)
+          .map((s) => `$${s}$`)
+          .join(
+            ', ',
+          )}, turn the same way, each pair of numbers trading places.`,
+      ),
+    )
+  }
+  blocks.push(
+    note(
+      `Shape Change also gently stretches each hidden number in and out, by up to ${Math.round(HIDDEN_DEPTH_PULSE * 100)}%.`,
+    ),
+  )
+  return { heading: 'When it turns', blocks }
+}
+
+// ---------------------------------------------------------------------------
+// Glossary
+// ---------------------------------------------------------------------------
 
 const GLOSSARY = {
   pm: { tex: '\\pm 1', text: '"plus or minus 1": either $+1$ or $-1$.' },
@@ -265,9 +379,17 @@ const GLOSSARY = {
     tex: '|x|',
     text: 'absolute value: the number without its sign. $|-3| = 3$.',
   },
+  sq: {
+    tex: 'x^2',
+    text: '$x$ times itself: $3^2 = 9$.',
+  },
   sqrt: {
     tex: '\\sqrt{x}',
     text: 'square root: the number that times itself gives $x$. $\\sqrt{9} = 3$.',
+  },
+  floor: {
+    tex: '\\lfloor n/2 \\rfloor',
+    text: '$n$ halved, then rounded down: $\\lfloor 7/2 \\rfloor = 3$.',
   },
   trig: {
     tex: '\\cos\\theta, \\sin\\theta',
@@ -281,16 +403,17 @@ const GLOSSARY = {
     tex: 'A \\times B',
     text: 'a "product" shape: every combination of one point from $A$ and one from $B$.',
   },
+  size: {
+    tex: 'f,\\ d',
+    text: '$f$ is how big a point is drawn. $d$ is the viewing distance the app uses.',
+  },
 }
 
 function glossary(keys) {
   return {
     kind: 'glossary',
     items: [
-      {
-        tex: 'x_k',
-        text: 'the $k$-th coordinate of a point.',
-      },
+      { tex: 'x_k', text: "the $k$-th number in a point's address." },
       ...keys.map((k) => GLOSSARY[k]),
     ],
   }
@@ -300,305 +423,477 @@ function glossary(keys) {
 // Polytopes
 // ---------------------------------------------------------------------------
 
-function hypercube(n) {
+const COPY_MOVE =
+  'slide a copy of the shape in a brand-new direction, then join each corner to its copy.'
+
+function hypercube(n, sides) {
   const names = {
+    0: 'point',
+    1: 'line',
+    2: 'square',
+    3: 'cube',
+    4: 'tesseract',
+  }
+  const alias = {
     1: 'a line segment',
     2: 'a square',
     3: 'a cube',
     4: 'a tesseract',
   }
-  const corner = Array.from({ length: n }, (_, i) =>
-    i % 2 === 0 ? '+1' : '-1',
-  ).join(', ')
-  const counts = [
-    {
-      label: 'Corners',
-      tex: `2^n = 2^{${n}} = ${2 ** n}`,
-      why: `Each of the ${n} coordinates has 2 choices, $-1$ or $+1$.`,
-    },
-    {
-      label: 'Edges',
-      tex: `n \\cdot 2^{n-1} = ${n} \\cdot 2^{${n - 1}} = ${n * 2 ** (n - 1)}`,
-      why: `Every corner has ${n} edge${n === 1 ? '' : 's'} (one per axis), and each edge touches 2 corners, so halve $${n} \\cdot 2^{${n}}$.`,
-    },
+  const ladder = ladderBlock({
+    type: 'hypercube',
+    sides,
+    n,
+    lo: 0,
+    names,
+    dashFrom: 1,
+    caption: 'dashed = the edges each new direction adds',
+  })
+
+  const rule = [
+    p('The whole hypercube fits in one short rule:'),
+    eqread(
+      'x_k = \\pm 1',
+      "every number in a corner's address is either $+1$ or $-1$",
+    ),
   ]
   if (n >= 2) {
-    counts.push({
-      label: 'Square faces',
-      tex: `\\binom{n}{2} \\cdot 2^{n-2} = ${binom(n, 2)} \\cdot ${2 ** (n - 2)} = ${binom(n, 2) * 2 ** (n - 2)}`,
-      why:
-        n === 2
-          ? 'The square itself.'
-          : `Pick the 2 axes the square lies in; ${n === 3 ? 'the remaining coordinate is' : `each of the other ${n - 2} coordinates is`} fixed at $\\pm 1$.`,
-    })
+    rule.push(
+      p(
+        `Here it is on a square. Two numbers, each $\\pm 1$, give 4 corners. Corners joined by an edge **differ in exactly one number**:`,
+      ),
+      diagram(
+        {
+          type: 'flat',
+          points: [
+            { x: -1, y: -1, label: '(−1, −1)' },
+            { x: 1, y: -1, label: '(+1, −1)' },
+            { x: 1, y: 1, label: '(+1, +1)' },
+            { x: -1, y: 1, label: '(−1, +1)' },
+          ],
+          edges: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 0],
+          ],
+          highlight: [[0, 1]],
+          alt: 'A square with each corner labelled by its two numbers, each plus or minus 1. The bottom edge is highlighted: only the first number changes.',
+        },
+        'highlighted edge: only the 1st number changes (−1 → +1)',
+      ),
+    )
   }
+  if (n >= 4) {
+    const cubeName = n === 4 ? 'cube' : `${n - 1}-cube`
+    rule.push(
+      p(
+        n === 4
+          ? 'Add a 4th number and the rule splits the tesseract into two cubes you can find on screen:'
+          : `The last number, $${x(n)}$, splits the ${n}D hypercube into two ${cubeName}s you can find on screen:`,
+      ),
+      diagram(
+        {
+          type: 'split',
+          shape: { type: 'hypercube', dim: n, sides },
+          dashAxis: n - 1,
+          callouts: [
+            {
+              axis: n - 1,
+              sign: 1,
+              title: `outer ${cubeName}`,
+              sub: `all corners: x${sub(n)} = +1`,
+            },
+            {
+              axis: n - 1,
+              sign: -1,
+              title: `inner ${cubeName}`,
+              sub: `all corners: x${sub(n)} = −1`,
+            },
+          ],
+          alt: `The ${n}D hypercube as drawn on screen, with the outer ${cubeName} marked as all corners with x${n} = +1 and the inner one as all corners with x${n} = -1.`,
+        },
+        `same ${cubeName} twice; the dashed edges are where only x${sub(n)} changes`,
+      ),
+    )
+  }
+  rule.push(
+    eqread(
+      '|x_k| \\le 1',
+      'every number between $-1$ and $+1$: the solid block, inside filled in',
+    ),
+  )
+
+  const pattern = [
+    p(
+      "The same rule works in every dimension, so counting is how you learn about shapes you can't picture.",
+    ),
+    {
+      kind: 'counts',
+      rows: [
+        {
+          label: 'Corners',
+          tex: `2^n = 2^{${n}} = ${2 ** n}`,
+          why: `2 choices ($+1$ or $-1$) for each of the ${n} numbers: ${Array(n).fill(2).join(' × ')} = ${2 ** n}.`,
+        },
+        {
+          label: 'Edges',
+          tex: `n \\cdot 2^{n-1} = ${n} \\cdot 2^{${n - 1}} = ${n * 2 ** (n - 1)}`,
+          why:
+            n === 1
+              ? 'The one segment.'
+              : `the old edges twice (once per copy), plus one new edge for every old corner.`,
+        },
+      ],
+    },
+    sequence('Corners, 1D to 8D', 1, 8, n, (d) => 2 ** d),
+    p(
+      "You don't need to picture 8D to know it has 256 corners. The pattern tells you.",
+    ),
+  ]
+
   return {
     title: `${n}D Hypercube`,
-    subtitle: names[n]
-      ? `also called ${names[n]}`
+    name: 'hypercube',
+    subtitle: alias[n]
+      ? `also called ${alias[n]}`
       : `also called the ${n}-cube`,
-    symbols: ['pm', 'pow', 'binom', 'abs'],
-    sections: [
-      {
-        heading: 'How it is built',
-        blocks: [
-          {
-            kind: 'p',
-            text: 'The square-and-cube family in any number of dimensions: every edge the same length, every corner a right angle. A corner has each coordinate at $-1$ or $+1$:',
-          },
-          { kind: 'eq', tex: `x_k = \\pm 1 \\quad \\text{for every } k` },
-          {
-            kind: 'p',
-            text: `For example, $(${corner})$ is one corner. Two corners share an edge when they differ in exactly **one** coordinate.`,
-          },
-          {
-            kind: 'p',
-            text: `The solid shape, inside included, is every point with $|x_k| \\le 1$ on every axis.`,
-          },
-          {
-            kind: 'note',
-            text: `Going up a dimension: make two copies, one at $x_{${n + 1}} = -1$ and one at $+1$, then join matching corners. That's why the corner count doubles every time.`,
-          },
-        ],
-      },
-      {
-        heading: 'Counting the parts',
-        blocks: [
-          { kind: 'counts', rows: counts },
-          sequence('Corners, 1D to 8D', 1, 8, n, (d) => 2 ** d),
-        ],
-      },
-    ],
+    symbols: ['pm', 'abs', 'pow'],
+    climb: climbBlocks(n, ladder, COPY_MOVE),
+    rule,
+    patternHeading: 'The pattern keeps going',
+    pattern,
   }
 }
 
-function simplex(n) {
-  const names = {
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉'
+
+/** A unicode subscript for a small number (for diagram text). */
+function sub(k) {
+  return String(k)
+    .split('')
+    .map((c) => SUBSCRIPTS[Number(c)])
+    .join('')
+}
+
+function simplex(n, sides) {
+  const alias = {
     1: 'a line segment',
     2: 'a triangle',
     3: 'a tetrahedron',
     4: 'a 5-cell',
   }
-  const c = (1 - Math.sqrt(n + 1)) / n
-  const e1 = Array.from({ length: n }, (_, i) => (i === 0 ? 1 : 0)).join(', ')
-  const counts = [
-    {
-      label: 'Corners',
-      tex: `n + 1 = ${n + 1}`,
-      why: `The ${n} axis points plus the one diagonal point.`,
-    },
-    {
-      label: 'Edges',
-      tex: `\\binom{n+1}{2} = \\binom{${n + 1}}{2} = ${binom(n + 1, 2)}`,
-      why: 'Every pair of corners is joined.',
-    },
-  ]
-  if (n >= 2) {
-    counts.push({
-      label: 'Triangle faces',
-      tex: `\\binom{n+1}{3} = \\binom{${n + 1}}{3} = ${binom(n + 1, 3)}`,
-      why:
-        n === 2
-          ? 'The triangle itself.'
-          : 'Every trio of corners is a triangle.',
-    })
+  const names = {
+    0: 'point',
+    1: 'line',
+    2: 'triangle',
+    3: 'tetrahedron',
+    4: '5-cell',
   }
+  const c = (1 - Math.sqrt(n + 1)) / n
+  const c2 = (1 - Math.sqrt(3)) / 2
+  const ladder = ladderBlock({
+    type: 'simplex',
+    sides,
+    n,
+    lo: 0,
+    names,
+    caption: 'each new corner is joined to every old one',
+  })
+  const cApprox = approx(c, 3)
+  const rule = [
+    p(
+      `A simplex isn't one inequality, it's a recipe: **${n + 1} corners, every pair the same distance apart.** Take the points one step out along each axis, then add one more on the diagonal:`,
+    ),
+    eqread(
+      `e_1, \\ e_2, \\ \\dots, \\ e_n, \\ (c, c, \\dots, c)`,
+      'the $n$ points one step along each axis, plus one more on the diagonal',
+      true,
+    ),
+    eqread(
+      `c = \\frac{1 - \\sqrt{n+1}}{n} = \\frac{1 - \\sqrt{${n + 1}}}{${n}} ${cApprox.rel} ${cApprox.text}`,
+      'the one value that puts the diagonal corner the same distance from all the others',
+      true,
+    ),
+    p('Here is the 2D case, with the real numbers:'),
+    diagram(
+      {
+        type: 'flat',
+        points: [
+          { x: 1, y: 0, label: '(1, 0)' },
+          { x: 0, y: 1, label: '(0, 1)' },
+          { x: c2, y: c2, label: pair(c2, c2) },
+        ],
+        edges: [
+          [0, 1],
+          [1, 2],
+          [2, 0],
+        ],
+        alt: 'A triangle with corners labelled (1, 0), (0, 1) and about (-0.37, -0.37). Every pair of corners is the same distance apart.',
+      },
+      'three corners, every pair √2 apart: an equilateral triangle',
+    ),
+    p(
+      `On screen, count ${n + 1} corners, each joined to every other one. Nothing else is needed.`,
+    ),
+  ]
+  const pattern = [
+    p("Counting is how you learn about shapes you can't picture."),
+    {
+      kind: 'counts',
+      rows: [
+        {
+          label: 'Corners',
+          tex: `n + 1 = ${n + 1}`,
+          why: `each step up adds exactly one new corner.`,
+        },
+        {
+          label: 'Edges',
+          tex: `\\binom{n+1}{2} = \\binom{${n + 1}}{2} = ${binom(n + 1, 2)}`,
+          why: 'every pair of corners is joined.',
+        },
+      ],
+    },
+    sequence('Corners, 1D to 8D', 1, 8, n, (d) => d + 1),
+    p(
+      'The 8D simplex has just 9 corners, and the pattern tells you every pair is joined.',
+    ),
+  ]
   return {
     title: `${n}D Simplex`,
-    subtitle: names[n]
-      ? `also called ${names[n]}`
+    name: 'simplex',
+    subtitle: alias[n]
+      ? `also called ${alias[n]}`
       : `also called the ${n}-simplex`,
-    symbols: ['binom', 'sqrt'],
-    sections: [
-      {
-        heading: 'How it is built',
-        blocks: [
-          {
-            kind: 'p',
-            text: `The simplest shape that fills ${n}D: ${n + 1} corners, each joined to every other, with every edge the same length.`,
-          },
-          {
-            kind: 'p',
-            text: `Start with the ${n} point${n === 1 ? '' : 's'} sitting 1 unit along each axis, like $e_1 = (${e1})$. Any two of them are $\\sqrt{2}$ apart.`,
-          },
-          {
-            kind: 'p',
-            text: 'Add one more corner on the diagonal, $(c, c, \\dots, c)$, choosing $c$ so it is also $\\sqrt{2}$ from all the others:',
-          },
-          {
-            kind: 'eq',
-            tex: `c = \\frac{1 - \\sqrt{n+1}}{n} = \\frac{1 - \\sqrt{${n + 1}}}{${n}} \\approx ${c.toFixed(3)}`,
-          },
-          {
-            kind: 'note',
-            text: 'Going up a dimension: add one new corner off in the new direction and join it to every old corner.',
-          },
-        ],
-      },
-      {
-        heading: 'Counting the parts',
-        blocks: [
-          { kind: 'counts', rows: counts },
-          sequence('Corners, 1D to 8D', 1, 8, n, (d) => d + 1),
-        ],
-      },
-    ],
+    symbols: ['sqrt', 'binom'],
+    climb: climbBlocks(
+      n,
+      ladder,
+      'add ONE new corner off in the new direction, and join it to every old corner.',
+    ),
+    rule,
+    patternHeading: 'The pattern keeps going',
+    pattern,
   }
 }
 
-function crossPolytope(n) {
-  const names = {
+function crossPolytope(n, sides) {
+  const alias = {
     1: 'a line segment',
     2: 'a square (turned like a diamond)',
     3: 'an octahedron',
     4: 'a 16-cell',
   }
-  const absSum = axes(n)
-    .map((a) => `|${a}|`)
-    .join(' + ')
-  const counts = [
-    {
-      label: 'Corners',
-      tex: `2n = 2 \\cdot ${n} = ${2 * n}`,
-      why: 'One at $+1$ and one at $-1$ on each axis.',
-    },
+  const names = { 1: 'line', 2: 'diamond', 3: 'octahedron', 4: '16-cell' }
+  const absSum =
+    n <= 3
+      ? axes(n)
+          .map((a) => `|${a}|`)
+          .join(' + ')
+      : `|x_1| + |x_2| + \\dots + |${x(n)}|`
+  const ladder = ladderBlock({
+    type: 'crossPolytope',
+    sides,
+    n,
+    lo: 1,
+    names,
+    caption: 'each new axis gets a pair of tips',
+  })
+  const rule = [
+    p(
+      'Put a pair of tips on every axis, one at $+1$ and one at $-1$, with every other number $0$, like the ends of crossed sticks:',
+    ),
+    eqread(
+      '\\pm e_k = (0, \\dots, \\pm 1, \\dots, 0)',
+      'a tip at $+1$ or $-1$ on one axis, and $0$ everywhere else',
+      true,
+    ),
+    p(
+      'Every pair of tips is joined by an edge, except opposite pairs like $+e_1$ and $-e_1$. In 2D that makes a diamond:',
+    ),
+    diagram(
+      {
+        type: 'flat',
+        points: [
+          { x: 1, y: 0, label: '(+1, 0)' },
+          { x: 0, y: 1, label: '(0, +1)' },
+          { x: -1, y: 0, label: '(−1, 0)' },
+          { x: 0, y: -1, label: '(0, −1)' },
+        ],
+        edges: [
+          [0, 1],
+          [1, 2],
+          [2, 3],
+          [3, 0],
+        ],
+        alt: 'A diamond with tips labelled (+1, 0), (0, +1), (-1, 0) and (0, -1).',
+      },
+      'a tip on each side of the centre, on each axis',
+    ),
+    p(
+      'The solid shape is every point whose steps along the axes add up to at most 1:',
+    ),
+    eqread(
+      `${absSum} \\le 1`,
+      'within 1 of the centre, if you can only walk along the axes',
+      true,
+    ),
+    note(
+      'Compare the three ways of being "within 1 of the centre". Hypercube: $|x_k| \\le 1$ on each axis separately. Sphere: $x_1^2 + \\dots + x_n^2 = 1$, straight-line distance. Cross: $|x_1| + \\dots + |x_n| \\le 1$, walking along the axes.',
+    ),
+  ]
+  const edgeRow =
     n === 1
-      ? {
-          label: 'Edges',
-          tex: '1',
-          why: 'The segment itself.',
-        }
+      ? { label: 'Edges', tex: '1', why: 'The segment itself.' }
       : {
           label: 'Edges',
           tex: `2n(n-1) = 2 \\cdot ${n} \\cdot ${n - 1} = ${2 * n * (n - 1)}`,
-          why: `Each of the ${2 * n} corners joins every other corner except its opposite, that is $${2 * n} - 2 = ${2 * n - 2}$ others, and each edge has 2 ends.`,
+          why: `each of the ${2 * n} tips joins every other tip except its opposite, so ${2 * n - 2} others, and each edge has 2 ends.`,
+        }
+  const pattern = [
+    p("Counting is how you learn about shapes you can't picture."),
+    {
+      kind: 'counts',
+      rows: [
+        {
+          label: 'Corners',
+          tex: `2n = 2 \\cdot ${n} = ${2 * n}`,
+          why: 'each step up adds a pair of tips, one at $+1$ and one at $-1$.',
         },
+        edgeRow,
+      ],
+    },
+    sequence('Corners, 1D to 8D', 1, 8, n, (d) => 2 * d),
+    p(
+      'The 8D version has only 16 corners, and the pattern tells you which ones are joined.',
+    ),
   ]
-  if (n === 2) {
-    counts.push({ label: 'Faces', tex: '1', why: 'The diamond itself.' })
-  } else if (n >= 3) {
-    counts.push({
-      label: 'Triangle faces',
-      tex: `2^3 \\binom{n}{3} = 8 \\cdot ${binom(n, 3)} = ${8 * binom(n, 3)}`,
-      why: 'Pick 3 different axes, then $+$ or $-$ on each ($2 \\cdot 2 \\cdot 2 = 8$ ways).',
-    })
-  }
   return {
     title: `${n}D Cross-Polytope`,
-    subtitle: names[n]
-      ? `also called ${names[n]}`
+    name: 'cross-polytope',
+    subtitle: alias[n]
+      ? `also called ${alias[n]}`
       : `also called the ${n}-orthoplex`,
-    symbols: ['pm', 'abs', 'binom', 'pow'],
-    sections: [
-      {
-        heading: 'How it is built',
-        blocks: [
-          {
-            kind: 'p',
-            text: 'Put one corner at $+1$ and one at $-1$ on each axis, with every other coordinate $0$, like the tips of crossed sticks:',
-          },
-          {
-            kind: 'eq',
-            tex: `\\pm e_k = (0, \\dots, 0, \\pm 1, 0, \\dots, 0)`,
-          },
-          {
-            kind: 'p',
-            text: 'Every pair of corners is joined by an edge, except opposite pairs like $+e_1$ and $-e_1$.',
-          },
-          {
-            kind: 'p',
-            text: 'The solid shape is every point whose distances along the axes add up to at most 1:',
-          },
-          { kind: 'eq', tex: `${absSum} \\le 1` },
-          {
-            kind: 'note',
-            text: `Compare: the hypercube is $|x_k| \\le 1$ on every axis, and the sphere is $x_1^2 + \\dots + x_n^2 = 1$. Same idea of "within 1 of the center", three different ways of measuring distance.`,
-          },
-        ],
-      },
-      {
-        heading: 'Counting the parts',
-        blocks: [
-          { kind: 'counts', rows: counts },
-          sequence('Corners, 1D to 8D', 1, 8, n, (d) => 2 * d),
-        ],
-      },
-    ],
+    symbols: ['pm', 'abs', 'sq'],
+    climb: climbBlocks(
+      n,
+      ladder,
+      'add a new PAIR of tips on the new axis, one at +1 and one at \u22121, and join each tip to every old corner (not to each other).',
+    ),
+    rule,
+    patternHeading: 'The pattern keeps going',
+    pattern,
   }
 }
 
 function prism(n, s) {
   const poly = ORDINAL_NAMES[s] || `${s}-gon`
   const Poly = poly[0].toUpperCase() + poly.slice(1)
-  const m = n - 2 // dimension of the cube the polygon is stretched along
+  const m = n - 2
   const cube =
     m === 1 ? 'segment' : m === 2 ? 'square' : m === 3 ? 'cube' : `${m}D cube`
-  const built = [
-    {
-      kind: 'p',
-      text: `The ${s} corners of a regular ${poly} sit evenly around a circle in the $(x_1, x_2)$ plane:`,
-    },
-    {
-      kind: 'eq',
-      tex: `(x_1, x_2) = \\left(\\cos\\frac{2\\pi k}{${s}},\\ \\sin\\frac{2\\pi k}{${s}}\\right), \\quad k = 0, 1, \\dots, ${s - 1}`,
-    },
+  const names = { 2: poly }
+  const ladder = ladderBlock({
+    type: 'prism',
+    sides: s,
+    n,
+    lo: 2,
+    names,
+    dashFrom: 3,
+    caption: `starts as a flat ${poly}; dashed = the edges each new direction adds`,
+  })
+  const ring = Array.from({ length: s }, (_, k) => {
+    const a = (2 * Math.PI * k) / s
+    return {
+      x: Math.cos(a),
+      y: Math.sin(a),
+      label: s <= 6 ? pair(Math.cos(a), Math.sin(a)) : `k=${k}`,
+    }
+  })
+  const rule = [
+    p(
+      `A prism is a polygon times a cube. The ${s} corners of the ${poly} sit evenly around a circle in the $(x_1, x_2)$ plane:`,
+    ),
+    eqread(
+      `(x_1, x_2) = \\left(\\cos\\frac{2\\pi k}{${s}},\\ \\sin\\frac{2\\pi k}{${s}}\\right), \\quad k = 0, \\dots, ${s - 1}`,
+      'walk around a circle in equal steps, and drop a corner at each stop',
+      true,
+    ),
+    diagram(
+      {
+        type: 'flat',
+        points: ring,
+        edges: ring.map((_, k) => [k, (k + 1) % s]),
+        alt: `A regular ${poly}, with its corners labelled ${s <= 6 ? 'by their two numbers' : 'by the step number k'}.`,
+        height: 160,
+      },
+      `the ${poly}: corner $k$ is ${s <= 6 ? 'labelled by its (x₁, x₂)' : 'k steps around the circle'}`.replace(
+        '$k$',
+        'k',
+      ),
+    ),
   ]
   if (n >= 3) {
-    const rest = axes(n).slice(2).join(', ')
-    built.push(
-      {
-        kind: 'p',
-        text: `Each other coordinate, $${rest}$, is $\\pm 1$. So the ${poly} is copied to every corner of a ${cube}, and matching corners of neighboring copies are joined:`,
-      },
-      {
-        kind: 'eq',
-        tex: `\\text{prism} = \\text{${poly}} \\times \\text{${cube}}`,
-      },
+    rule.push(
+      eqread(
+        n === 3 ? 'x_3 = \\pm 1' : `x_3, \\dots, x_{${n}} = \\pm 1`,
+        'every other number is $+1$ or $-1$, just like the hypercube',
+      ),
+      p(
+        `So the ${poly} is copied to every corner of a ${cube}, and matching corners of neighboring copies are joined:`,
+      ),
+      eqread(
+        `\\text{prism} = \\text{${poly}} \\times \\text{${cube}}`,
+        `every combination of one point on the ${poly} and one point on the ${cube}`,
+        true,
+      ),
     )
   }
-  const counts = [
+  const pattern = [
+    p("Counting is how you learn about shapes you can't picture."),
     {
-      label: 'Corners',
-      tex:
-        n === 2
-          ? `s = ${s}`
-          : `s \\cdot 2^{n-2} = ${s} \\cdot ${2 ** m} = ${s * 2 ** m}`,
-      why:
-        n === 2
-          ? 'The corners of the polygon.'
-          : `${s} polygon corners in each of the ${2 ** m} copies.`,
+      kind: 'counts',
+      rows: [
+        {
+          label: 'Corners',
+          tex:
+            n === 2
+              ? `s = ${s}`
+              : `s \\cdot 2^{n-2} = ${s} \\cdot ${2 ** m} = ${s * 2 ** m}`,
+          why:
+            n === 2
+              ? 'the corners of the polygon.'
+              : `${s} polygon corners in each of the ${2 ** m} copies.`,
+        },
+        {
+          label: 'Edges',
+          tex:
+            n === 2
+              ? `s = ${s}`
+              : `s \\cdot 2^{n-2} + s(n-2) \\cdot 2^{n-3} = ${s * 2 ** m} + ${s * m * 2 ** (m - 1)} = ${s * 2 ** m + s * m * 2 ** (m - 1)}`,
+          why:
+            n === 2
+              ? 'the sides of the polygon.'
+              : m === 1
+                ? `the ${poly}'s ${s} sides on both copies, plus ${s} edges joining matching corners.`
+                : `the ${poly}'s ${s} sides in every copy, plus ${s} joining edges for each of the ${m * 2 ** (m - 1)} edges of the ${cube}.`,
+        },
+      ],
     },
-    {
-      label: 'Edges',
-      tex:
-        n === 2
-          ? `s = ${s}`
-          : `s \\cdot 2^{n-2} + s(n-2) \\cdot 2^{n-3} = ${s * 2 ** m} + ${s * m * 2 ** (m - 1)} = ${s * 2 ** m + s * m * 2 ** (m - 1)}`,
-      why:
-        n === 2
-          ? 'The sides of the polygon.'
-          : m === 1
-            ? `The ${poly}'s ${s} sides on both copies, plus ${s} edges joining matching corners.`
-            : `The ${poly}'s ${s} sides in every copy, plus ${s} joining edges for each of the ${m * 2 ** (m - 1)} edges of the ${cube}.`,
-    },
+    sequence('Corners, 2D to 8D', 2, 8, n, (d) => s * 2 ** (d - 2)),
   ]
   return {
     title: n === 2 ? `Regular ${Poly}` : `${n}D ${Poly} Prism`,
+    name: 'prism',
     subtitle:
       n === 2
         ? `a ${s}-sided polygon`
         : `a ${s}-sided polygon stretched through ${m} more dimension${m === 1 ? '' : 's'}`,
     symbols: ['pm', 'pow', 'trig', 'pi', 'times'],
-    sections: [
-      { heading: 'How it is built', blocks: built },
-      {
-        heading: 'Counting the parts',
-        blocks: [
-          { kind: 'counts', rows: counts },
-          sequence('Corners, 2D to 8D', 2, 8, n, (d) => s * 2 ** (d - 2)),
-        ],
-      },
-    ],
+    climb: climbBlocks(n, ladder, COPY_MOVE, [], undefined, 2),
+    rule,
+    patternHeading: 'The pattern keeps going',
+    pattern,
   }
 }
 
@@ -606,185 +901,281 @@ function prism(n, s) {
 // Curved surfaces
 // ---------------------------------------------------------------------------
 
-function circleSection(what) {
-  return {
-    heading: 'How it is built',
-    blocks: [
-      {
-        kind: 'p',
-        text: `In 2D there is no room for ${what}, so it is just the circle: every point exactly 1 from the center.`,
-      },
-      { kind: 'eq', tex: 'x_1^2 + x_2^2 = 1' },
-      {
-        kind: 'p',
-        text: 'Walking around it by an angle $u$ from $0$ to $2\\pi$ gives the points',
-      },
-      { kind: 'eq', tex: '(x_1, x_2) = (\\cos u, \\sin u)' },
+const COIL_NOTE =
+  'The curved shapes at 4D and up are drawn as a 3D surface that is waved through the hidden directions. It is a stand-in, not the true shape: that would need far too many points to draw.'
+
+function sphere(n, sides) {
+  const names = { 2: 'circle', 3: 'sphere' }
+  const ladder = ladderBlock({
+    type: 'sphere',
+    sides,
+    n,
+    lo: 2,
+    names,
+    caption: 'one new direction per step, always the same rule',
+  })
+  const sumSquares = (d) =>
+    d <= 3
+      ? `${range(1, d)
+          .map((k) => `x_${k}^2`)
+          .join(' + ')} = 1`
+      : `x_1^2 + x_2^2 + \\dots + x_${d}^2 = 1`
+  const climb = climbBlocks(
+    n,
+    ladder,
+    'slice it. Every slice of a sphere is a smaller sphere, one dimension down.',
+    [
+      p(
+        'Run the climb backwards and you can see it. Cut a ball with a flat sheet and the cut is a circle. A flat creature living in that sheet would watch a ball pass through as a circle that grows, then shrinks. We would see a 4D ball pass through our space the same way: a ball that grows, then shrinks.',
+      ),
+      diagram(
+        {
+          type: 'slices',
+          alt: 'Two rows of three pictures. Top: a circle that is small, then big, then small again, the slices of a 3D ball. Bottom: a sphere that is small, then big, then small again, the slices of a 4D ball.',
+        },
+        'a ball passing through: small, then big, then small again',
+      ),
     ],
-  }
-}
-
-/** One display line per extra coil coordinate, x_4 .. x_n. */
-function coilLines(n, baseAmp, first, second, factor) {
-  const lines = []
-  for (let k = 4; k <= n; k++) {
-    const t = coilTerm(k, baseAmp)
-    const { text, rel } = approx(t.amp, 3)
-    const arg =
-      t.fn === 'sin'
-        ? `${t.a}${first} + ${second}`
-        : `${t.b}${second} - ${first}`
-    lines.push(`${x(k)} &${rel} ${text}\\,${factor}\\${t.fn}(${arg})`)
-  }
-  return `\\begin{aligned} ${lines.join(' \\\\ ')} \\end{aligned}`
-}
-
-function torus(n) {
-  const { R, r, coilAmp } = TORUS
-  if (n === 2) {
-    return {
-      title: '2D Torus',
-      subtitle: 'just a ring',
-      symbols: ['trig', 'pi'],
-      sections: [circleSection('the tube')],
-    }
-  }
-  const blocks = [
-    {
-      kind: 'p',
-      text: 'A donut surface. Two angles, each from $0$ to $2\\pi$, pick a point on it: $u$ goes around the big ring and $v$ goes around the tube.',
-    },
-    {
-      kind: 'eq',
-      tex: '\\begin{aligned} x_1 &= (R + r\\cos v)\\cos u \\\\ x_2 &= (R + r\\cos v)\\sin u \\\\ x_3 &= r\\sin v \\end{aligned}',
-    },
-    {
-      kind: 'p',
-      text: `Here $R = ${R}$ is the distance from the center of the hole to the middle of the tube, and $r = ${r}$ is the tube's radius. The same surface as one equation: every point is exactly $r$ from the ring's center circle.`,
-    },
-    {
-      kind: 'eq',
-      tex: '\\left(\\sqrt{x_1^2 + x_2^2} - R\\right)^2 + x_3^2 = r^2',
-    },
+    'The sphere is easiest to understand going the other way. **Slice it: every slice of a sphere is a smaller sphere, one dimension down.**',
+    2,
+  )
+  const rule = [
+    p(
+      n === 2
+        ? 'In 2D a sphere is just a circle. The whole shape fits in one short rule:'
+        : 'The whole sphere fits in one short rule:',
+    ),
+    eqread(
+      sumSquares(n),
+      'every point is exactly 1 from the centre. It is Pythagoras with one more square for each direction',
+      true,
+    ),
+    diagram(
+      {
+        type: 'flat',
+        circle: true,
+        points: [{ x: 0.6, y: 0.8, label: '(0.6, 0.8)' }],
+        edges: [],
+        spokes: [0],
+        alt: 'A circle with one point on it labelled (0.6, 0.8), joined to the centre by a dashed line of length 1.',
+        height: 160,
+      },
+      '0.6² + 0.8² = 0.36 + 0.64 = 1, so this point is on the circle',
+    ),
   ]
   if (n >= 4) {
-    blocks.push(
-      {
-        kind: 'p',
-        text: `In ${n}D the same donut gets a wave in each extra direction, so the surface coils through the hidden dimensions:`,
-      },
-      { kind: 'eq', tex: coilLines(n, coilAmp, 'u', 'v', '') },
-      {
-        kind: 'p',
-        text: 'Each wave mixes $u$ and $v$, and going once around in either angle brings every wave back to where it started, so the surface still closes up.',
-      },
-      {
-        kind: 'note',
-        text: 'This is a coiled donut, not the "true" higher-dimensional torus. The true 4D one (the Clifford torus) is $(\\cos u, \\sin u, \\cos v, \\sin v)$: perfectly flat, with every point the same distance from the center. The coiled version is used because it stays light enough to draw at every dimension.',
-      },
+    rule.push(
+      note(
+        `What you see on screen is not the true ${n}D sphere. ${COIL_NOTE} So it is not quite the same distance from the centre everywhere.`,
+      ),
     )
   }
-  return {
-    title: `${n}D Torus`,
-    subtitle:
-      n === 3 ? 'a donut surface' : 'a donut coiled through hidden dimensions',
-    symbols: ['trig', 'pi', 'sqrt'],
-    sections: [{ heading: 'How it is built', blocks }],
-  }
-}
-
-function sphere(n) {
-  const { coilAmp } = SPHERE
-  if (n === 2) {
-    return {
-      title: '2D Sphere',
-      subtitle: 'a circle',
-      symbols: ['trig', 'pi'],
-      sections: [circleSection('a ball')],
-    }
-  }
-  const blocks = [
+  const pattern = [
+    p(
+      'The rule just keeps adding one square per direction. So you can write the sphere down in dimensions nobody can draw:',
+    ),
     {
-      kind: 'p',
-      text: 'Every point exactly 1 from the center:',
+      kind: 'eqlist',
+      items: range(Math.max(2, n - 2), n).map(
+        (d) => `\\text{${d}D:}\\ ${sumSquares(d)}`,
+      ),
     },
-    { kind: 'eq', tex: 'x_1^2 + x_2^2 + x_3^2 = 1' },
-    {
-      kind: 'p',
-      text: 'Like latitude and longitude: $\\varphi$ goes from the north pole ($0$) to the south pole ($\\pi$), and $\\theta$ goes around ($0$ to $2\\pi$).',
-    },
-    {
-      kind: 'eq',
-      tex: '(x_1, x_2, x_3) = (\\sin\\varphi\\cos\\theta,\\ \\sin\\varphi\\sin\\theta,\\ \\cos\\varphi)',
-    },
-    {
-      kind: 'p',
-      text: 'Why it works: $\\sin^2\\varphi\\,(\\cos^2\\theta + \\sin^2\\theta) + \\cos^2\\varphi = \\sin^2\\varphi + \\cos^2\\varphi = 1$.',
-    },
+    sequence('Squares in the rule, 2D to 8D', 2, 8, n, (d) => d),
   ]
-  if (n >= 4) {
-    blocks.push(
-      {
-        kind: 'p',
-        text: `In ${n}D the same sphere gets a wave in each extra direction, so it coils through the hidden dimensions:`,
-      },
-      {
-        kind: 'eq',
-        tex: coilLines(n, coilAmp, '\\theta', '\\varphi', '\\sin\\varphi\\,'),
-      },
-      {
-        kind: 'p',
-        text: 'The $\\sin\\varphi$ factor shrinks each wave to $0$ at the poles, so the surface stays closed there.',
-      },
-      {
-        kind: 'note',
-        text: `This is a coiled sphere, not the "true" ${n}D sphere. That would be $x_1^2 + \\dots + x_{${n}}^2 = 1$, every point exactly 1 from the center, but drawing it in high dimensions takes far too many points. Because of the waves, the coiled version is not the same distance from the center everywhere.`,
-      },
-    )
-  }
   return {
     title: `${n}D Sphere`,
+    name: 'sphere',
     subtitle:
-      n === 3
-        ? 'the surface of a ball'
-        : 'a sphere coiled through hidden dimensions',
-    symbols: ['trig', 'pi'],
-    sections: [{ heading: 'How it is built', blocks }],
+      n === 2
+        ? 'a circle'
+        : n === 3
+          ? 'the surface of a ball'
+          : 'a sphere waved through hidden dimensions',
+    symbols: ['sq'],
+    climb,
+    rule,
+    patternHeading: 'The pattern keeps going',
+    pattern,
   }
 }
 
-function mobius() {
+function torus(n, sides) {
+  const { R, r } = TORUS
+  const names = { 2: 'ring', 3: 'donut' }
+  const ladder = ladderBlock({
+    type: 'torus',
+    sides,
+    n,
+    lo: 2,
+    names,
+    caption:
+      'a ring, then a donut, then a donut waved through hidden directions',
+  })
+  const rule = []
+  if (n === 2) {
+    rule.push(
+      p(
+        'In 2D there is no room for a tube, so the torus is just the ring: a circle, every point at the same distance from the centre.',
+      ),
+      eqread(
+        '(x_1, x_2) = (\\cos u, \\sin u)',
+        'walk an angle $u$ around the circle, from $0$ to $2\\pi$',
+      ),
+    )
+  } else {
+    rule.push(
+      p(
+        `A donut surface. Two angles pick a point on it: $u$ goes around the big ring and $v$ goes around the tube. $R = ${R}$ is the distance from the hole's centre to the middle of the tube, and $r = ${r}$ is the tube's radius.`,
+      ),
+      eqread(
+        '\\begin{aligned} x_1 &= (R + r\\cos v)\\cos u \\\\ x_2 &= (R + r\\cos v)\\sin u \\\\ x_3 &= r\\sin v \\end{aligned}',
+        'carry a small circle ($v$) around a big circle ($u$)',
+        true,
+      ),
+      eqread(
+        '\\left(\\sqrt{x_1^2 + x_2^2} - R\\right)^2 + x_3^2 = r^2',
+        "the same donut as one rule: every point is exactly $r$ from the ring's centre circle",
+        true,
+      ),
+    )
+  }
+  if (n >= 4) {
+    rule.push(
+      p(
+        "Here is the big idea. In 4D the donut doesn't need to bend. With two more numbers you can use two separate circles, one in $(x_1, x_2)$ and one in $(x_3, x_4)$:",
+      ),
+      eqread(
+        '(\\cos u,\\ \\sin u,\\ \\cos v,\\ \\sin v)',
+        'a point is an angle on each circle. Every point is the same distance from the centre, and nothing is stretched',
+        true,
+      ),
+      diagram(
+        {
+          type: 'circles2',
+          alt: 'Two separate circles side by side. The left is a circle in the x1, x2 plane with a point at angle u. The right is a circle in the x3, x4 plane with a point at angle v.',
+        },
+        'one angle on each circle picks one point of the 4D torus',
+      ),
+      note(`What you see on screen is not that flat torus. ${COIL_NOTE}`),
+    )
+  }
+  const circles = (d) => Math.floor(d / 2)
+  const pattern = [
+    p(
+      'Each extra pair of directions has room for one more separate circle. A point of the flat torus is just an angle on each circle, so the pattern tells you how it grows:',
+    ),
+    eqread(
+      '\\text{circles} = \\lfloor n/2 \\rfloor',
+      `${n} numbers make ${circles(n)} ${circles(n) === 1 ? 'circle' : 'circles'}, so a point is ${circles(n)} ${circles(n) === 1 ? 'angle' : 'angles'}`,
+    ),
+    sequence('Circles that fit, 2D to 8D', 2, 8, n, circles),
+  ]
+  return {
+    title: `${n}D Torus`,
+    name: 'torus',
+    subtitle:
+      n === 2
+        ? 'just a ring'
+        : n === 3
+          ? 'a donut surface'
+          : 'a donut waved through hidden dimensions',
+    symbols: ['trig', 'pi', 'sqrt', 'floor'],
+    climb: climbBlocks(
+      n,
+      ladder,
+      'take a circle and carry it around another circle.',
+      [],
+      undefined,
+      2,
+    ),
+    rule,
+    patternHeading: 'The pattern keeps going',
+    pattern,
+  }
+}
+
+function mobius(n, sides) {
   const { R, halfWidth } = MOBIUS
+  const ladder = diagram(
+    {
+      type: 'ladder',
+      items: [
+        {
+          label: '1D',
+          sub: 'a strip',
+          diagram: { shape: { type: 'hypercube', dim: 1, sides: 0 } },
+        },
+        { label: '2D', sub: 'flat ring', diagram: { type: 'ring' } },
+        {
+          label: '3D',
+          sub: 'half-twist',
+          diagram: { shape: { type: 'mobius', dim: 3, sides } },
+        },
+      ],
+      current: 2,
+      alt: 'Three pictures: a straight strip, a flat ring made by joining its ends with no twist, and the Möbius strip, made with a half-twist. The Möbius strip is outlined.',
+    },
+    'a flat ring needs only 2 directions; the twist needs a 3rd',
+  )
   return {
     title: 'Möbius Strip',
+    name: 'mobius',
     subtitle: 'a band with one side and one edge',
     symbols: ['trig', 'pi'],
-    sections: [
-      {
-        heading: 'How it is built',
-        blocks: [
-          {
-            kind: 'p',
-            text: `$t$ goes once around the loop ($0$ to $2\\pi$) and $s$ moves across the band's width ($-${halfWidth}$ to $${halfWidth}$). The loop's radius is $R = ${R}$.`,
-          },
-          {
-            kind: 'eq',
-            tex: '\\begin{aligned} x_1 &= \\left(R + s\\cos\\tfrac{t}{2}\\right)\\cos t \\\\ x_2 &= \\left(R + s\\cos\\tfrac{t}{2}\\right)\\sin t \\\\ x_3 &= s\\sin\\tfrac{t}{2} \\end{aligned}',
-          },
-          {
-            kind: 'p',
-            text: 'The key is $\\tfrac{t}{2}$. While you go all the way around ($t$: $0 \\to 2\\pi$), the band only turns half a turn ($\\tfrac{t}{2}$: $0 \\to \\pi$). So when you arrive back at the start, the band is upside down: the point at $s$ meets the point at $-s$.',
-          },
-          {
-            kind: 'p',
-            text: 'That half-twist is why it has only one side and one edge. Trace the edge with a finger and you\'ll cover both "edges" before returning.',
-          },
-          {
-            kind: 'note',
-            text: 'The twist needs a third direction to happen in, which is why this shape is fixed at 3D.',
-          },
-        ],
-      },
+    climb: [
+      p(
+        'Some things need an extra dimension just to happen. The Möbius strip is one of them.',
+      ),
+      p(
+        'The move is **take a strip, give it a half-twist, then join the ends.**',
+      ),
+      ladder,
+      p(
+        'In 2D the most you can do is join the ends with no twist, which gives a flat ring. The half-twist needs the 3rd direction.',
+      ),
+      ...addressBlocks(3, 1).slice(0, 2),
+    ],
+    rule: [
+      p(
+        `$t$ goes once around the loop ($0$ to $2\\pi$) and $s$ moves across the band's width ($-${halfWidth}$ to $${halfWidth}$). The loop's radius is $R = ${R}$.`,
+      ),
+      eqread(
+        '\\begin{aligned} x_1 &= \\left(R + s\\cos\\tfrac{t}{2}\\right)\\cos t \\\\ x_2 &= \\left(R + s\\cos\\tfrac{t}{2}\\right)\\sin t \\\\ x_3 &= s\\sin\\tfrac{t}{2} \\end{aligned}',
+        'a loop of radius $R$, with the width direction $s$ turning as you go',
+        true,
+      ),
+      p(
+        'The key is $\\tfrac{t}{2}$. While you go all the way around ($t$: $0 \\to 2\\pi$), the band only turns half a turn ($\\tfrac{t}{2}$: $0 \\to \\pi$). When you arrive back at the start, the band is upside down: the point at $s$ meets the point at $-s$. That is why it has one side and one edge.',
+      ),
+      note(
+        'Without $x_3$ the $\\tfrac{t}{2}$ would have nowhere to turn. That is the third direction doing real work.',
+      ),
+    ],
+    patternHeading: 'Needing a spare direction',
+    pattern: [
+      p(
+        "Here's the same idea one level up. A flat creature can slide and spin an L as much as it likes, but it can never turn it into its mirror image. Lift it out through the 3rd direction, flip it over and set it back down, and it can.",
+      ),
+      diagram(
+        {
+          type: 'flip',
+          alt: 'An L facing right, an arrow lifting it out of the flat page and over, and its mirror image, an L facing left.',
+        },
+        'stuck in 2D, easy with a 3rd direction',
+      ),
+      p(
+        "We're in the same position. No amount of turning makes a left glove into a right glove in 3D. But with a 4th direction, you could lift it out, flip it over and set it back down as a right glove.",
+      ),
     ],
   }
+}
+
+const BUILDERS = {
+  hypercube,
+  simplex,
+  crossPolytope,
+  prism,
+  sphere,
+  torus,
+  mobius,
 }

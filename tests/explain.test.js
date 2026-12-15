@@ -7,13 +7,9 @@ import {
   SHAPES,
   shapeLimits,
 } from '../src/geometry/shapes.js'
-import {
-  coilTerm,
-  explainShape,
-  MOBIUS,
-  SPHERE,
-  TORUS,
-} from '../src/math/explain.js'
+import { explainShape, MOBIUS, TORUS } from '../src/math/explain.js'
+import { makeAutoRotations, PROJECT_DISTANCE } from '../src/math/ndmath.js'
+import { layoutDiagram } from '../src/ui/mathDiagrams.js'
 
 const PROJECTIONS = ['perspective', 'orthographic']
 
@@ -56,7 +52,12 @@ function collectTex(content) {
     for (const block of section.blocks) {
       const where = `${section.heading} / ${block.kind}`
       if (block.kind === 'eq') add(block.tex, where)
-      else if (block.kind === 'p' || block.kind === 'note')
+      else if (block.kind === 'eqread') {
+        add(block.tex, where)
+        prose(block.reading, `${where} reading`)
+      } else if (block.kind === 'eqlist') {
+        block.items.forEach((tex) => add(tex, where))
+      } else if (block.kind === 'p' || block.kind === 'note')
         prose(block.text, where)
       else if (block.kind === 'counts') {
         for (const row of block.rows) {
@@ -169,143 +170,34 @@ describe('shown counts match the real geometry', () => {
       shape.vertices.length,
     )
     expect(lastNumber(byLabel('Edges').tex), 'edges').toBe(shape.edges.length)
-
-    if (type !== 'prism') {
-      const faceRows = rows.filter(
-        (r) => r.label === 'Faces' || r.label.endsWith('faces'),
-      )
-      if (faceRows.length === 0) {
-        expect(shape.faces.length, 'faces with no faces row').toBe(0)
-      }
-      for (const row of faceRows) {
-        expect(lastNumber(row.tex), row.label).toBe(shape.faces.length)
-      }
-    }
   })
 })
 
-describe('curved-shape equations match the drawn geometry', () => {
+describe('curved-shape constants match the drawn geometry', () => {
   const segments = GEOMETRY_LIMITS.surfaceSegments
 
-  it('torus: raw points + coilTerm reproduce buildShape', () => {
+  it('torus 3D: R and r reproduce buildShape', () => {
     const nu = segments * 2
     const nv = segments
-    const { R, r, coilAmp } = TORUS
-    for (const dim of range(3, 8)) {
-      const raw = []
-      for (let i = 0; i < nu; i++) {
-        const u = (2 * Math.PI * i) / nu
-        for (let j = 0; j < nv; j++) {
-          const v = (2 * Math.PI * j) / nv
-          const p = new Array(dim).fill(0)
-          p[0] = (R + r * Math.cos(v)) * Math.cos(u)
-          p[1] = (R + r * Math.cos(v)) * Math.sin(u)
-          p[2] = r * Math.sin(v)
-          for (let k = 4; k <= dim; k++) {
-            const { amp, fn, a, b } = coilTerm(k, coilAmp)
-            // shapes.js: odd 0-based axis -> sin(freq*u + v), even -> cos(freq*v - u)
-            const d = k - 1
-            const freq = d - 2 + 1
-            const arg = d % 2 === 1 ? freq * u + v : freq * v - u
-            expect(a * u + b * v, `torus k=${k} argument`).toBeCloseTo(arg, 12)
-            p[d] = amp * TRIG[fn](a * u + b * v)
-          }
-          raw.push(p)
-        }
+    const { R, r } = TORUS
+    const raw = []
+    for (let i = 0; i < nu; i++) {
+      const u = (2 * Math.PI * i) / nu
+      for (let j = 0; j < nv; j++) {
+        const v = (2 * Math.PI * j) / nv
+        raw.push([
+          (R + r * Math.cos(v)) * Math.cos(u),
+          (R + r * Math.cos(v)) * Math.sin(u),
+          r * Math.sin(v),
+        ])
       }
-      expectSamePoints(
-        buildShape('torus', dim, 2).vertices,
-        normalize(raw),
-        `torus ${dim}D`,
-      )
     }
+    expectSamePoints(
+      buildShape('torus', 3, 2).vertices,
+      normalize(raw),
+      'torus 3D',
+    )
   })
-
-  it('sphere: raw points + coilTerm reproduce buildShape', () => {
-    const { coilAmp } = SPHERE
-    for (const dim of range(3, 8)) {
-      const raw = []
-      const pole = (z) => {
-        const p = new Array(dim).fill(0)
-        p[2] = z
-        return p
-      }
-      raw.push(pole(1))
-      for (let i = 1; i <= segments - 1; i++) {
-        const phi = (Math.PI * i) / segments
-        for (let j = 0; j < segments; j++) {
-          const theta = (2 * Math.PI * j) / segments
-          const p = new Array(dim).fill(0)
-          p[0] = Math.sin(phi) * Math.cos(theta)
-          p[1] = Math.sin(phi) * Math.sin(theta)
-          p[2] = Math.cos(phi)
-          for (let k = 4; k <= dim; k++) {
-            const { amp, fn, a, b } = coilTerm(k, coilAmp)
-            // first = theta, second = phi
-            const d = k - 1
-            const freq = d - 2 + 1
-            const arg = d % 2 === 1 ? freq * theta + phi : freq * phi - theta
-            expect(a * theta + b * phi, `sphere k=${k} argument`).toBeCloseTo(
-              arg,
-              12,
-            )
-            p[d] = amp * Math.sin(phi) * TRIG[fn](a * theta + b * phi)
-          }
-          raw.push(p)
-        }
-      }
-      raw.push(pole(-1))
-      expectSamePoints(
-        buildShape('sphere', dim, 2).vertices,
-        normalize(raw),
-        `sphere ${dim}D`,
-      )
-    }
-  })
-
-  // The coil lines shown to the learner, parsed back out of the TeX: each one
-  // must name the same amplitude, function and frequencies as coilTerm.
-  it.each([
-    {
-      type: 'torus',
-      base: TORUS.coilAmp,
-      line: /x_\{(\d)\}\} &(?:=|\\approx) ([\d.]+)\\,\\(sin|cos)\((?:(\d)u \+ v|(\d)v - u)\)/g,
-    },
-    {
-      type: 'sphere',
-      base: SPHERE.coilAmp,
-      line: /x_\{(\d)\}\} &(?:=|\\approx) ([\d.]+)\\,\\sin\\varphi\\,\\(sin|cos)\((?:(\d)\\theta \+ \\varphi|(\d)\\varphi - \\theta)\)/g,
-    },
-  ])(
-    '$type: displayed coil equations match coilTerm',
-    ({ type, base, line }) => {
-      for (const dim of range(4, 8)) {
-        const content = explainShape({
-          type,
-          dim,
-          sides: 2,
-          projection: 'perspective',
-        })
-        const eqs = content.sections
-          .flatMap((s) => s.blocks)
-          .filter((b) => b.kind === 'eq' && b.tex.includes('aligned'))
-          .map((b) => b.tex)
-          .filter((tex) => tex.includes('\\sin(') || tex.includes('\\cos('))
-        expect(eqs.length, `${type} ${dim}D coil block`).toBe(1)
-        const lines = [...eqs[0].matchAll(line)]
-        expect(lines.length, `${type} ${dim}D coil lines`).toBe(dim - 3)
-        for (const m of lines) {
-          const k = Number(m[1])
-          const t = coilTerm(k, base)
-          expect(Number(m[2]), `${type} k=${k} amp`).toBeCloseTo(t.amp, 3)
-          expect(m[3], `${type} k=${k} fn`).toBe(t.fn)
-          expect(Number(m[4] ?? m[5]), `${type} k=${k} freq`).toBe(
-            t.fn === 'sin' ? t.a : t.b,
-          )
-        }
-      }
-    },
-  )
 
   it('mobius: constants match buildMobius', () => {
     const nu = segments * 4
@@ -325,5 +217,131 @@ describe('curved-shape equations match the drawn geometry', () => {
       normalize(raw),
       'mobius',
     )
+  })
+})
+
+describe('section structure', () => {
+  it('has the dimension-first sections in order', () => {
+    for (const state of allStates()) {
+      const label = JSON.stringify(state)
+      const headings = explainShape(state).sections.map((s) => s.heading)
+      expect(headings[0], label).toBe(`Climbing to ${state.dim}D`)
+      expect(headings[1], label).toBe('The shape as an equation')
+      expect(headings[2], label).toBe('Reading the picture')
+      expect(headings.at(-1), label).toBe('Symbols')
+      const turns = state.dim >= 4 && state.type !== 'mobius'
+      expect(headings.includes('When it turns'), label).toBe(turns)
+    }
+  })
+
+  it('turns the plane the app really turns first: (x3, x4)', () => {
+    for (const dim of range(4, 8)) {
+      const first = makeAutoRotations(dim)[0]
+      expect([first.i, first.j]).toEqual([2, 3])
+      const content = explainShape({
+        type: 'hypercube',
+        dim,
+        sides: 0,
+        projection: 'perspective',
+      })
+      const turn = content.sections.find((s) => s.heading === 'When it turns')
+      const strip = turn.blocks.find((b) => b.kind === 'diagram').diagram
+      expect(strip.plane).toEqual([first.i, first.j])
+    }
+  })
+})
+
+describe('perspective numbers match the drawn geometry', () => {
+  it.each(range(4, 8))('hypercube %iD', (dim) => {
+    const content = explainShape({
+      type: 'hypercube',
+      dim,
+      sides: 0,
+      projection: 'perspective',
+    })
+    const reading = content.sections.find(
+      (s) => s.heading === 'Reading the picture',
+    )
+    const prose = reading.blocks
+      .map((b) => (b.kind === 'p' ? b.text : (b.tex ?? '')))
+      .join(' ')
+    // On screen the corners are +-1/sqrt(n), not +-1.
+    const corner = 1 / Math.sqrt(dim)
+    const shown = prose.match(/corners sit at \$\\pm ([\d.]+)\$/)
+    expect(Number(shown[1])).toBeCloseTo(corner, 2)
+    const verts = buildShape('hypercube', dim, 0).vertices
+    expect(Math.max(...verts.map((v) => v[dim - 1]))).toBeCloseTo(corner, 9)
+
+    const fs = [
+      ...prose.matchAll(
+        /\\frac\{3\}\{3 ([-+]) ([\d.]+)\} (?:=|\\approx) ([\d.]+)/g,
+      ),
+    ]
+    expect(fs.length).toBe(2)
+    const d = PROJECT_DISTANCE
+    const [near, far] = fs
+    expect(near[1]).toBe('-')
+    expect(Number(near[2])).toBeCloseTo(corner, 2)
+    expect(Number(near[3])).toBeCloseTo(d / (d - corner), 2)
+    expect(far[1]).toBe('+')
+    expect(Number(far[3])).toBeCloseTo(d / (d + corner), 2)
+  })
+
+  it('4D hypercube uses the plain numbers 1.2 and 0.86', () => {
+    const content = explainShape({
+      type: 'hypercube',
+      dim: 4,
+      sides: 0,
+      projection: 'perspective',
+    })
+    const text = JSON.stringify(content.sections)
+    expect(text).toContain('= 1.2')
+    expect(text).toContain('\\approx 0.86')
+  })
+})
+
+describe('diagrams', () => {
+  function diagramsOf(content) {
+    return content.sections
+      .flatMap((s) => s.blocks)
+      .filter((b) => b.kind === 'diagram')
+  }
+
+  it(
+    'every diagram spec lays out, with alt text and bounded lines',
+    { timeout: 60000 },
+    () => {
+      for (const state of allStates()) {
+        const label = JSON.stringify(state)
+        for (const block of diagramsOf(explainShape(state))) {
+          const out = layoutDiagram(block.diagram)
+          expect(block.diagram.alt, label).toBeTruthy()
+          expect(out.label, label).toBeTruthy()
+          expect(out.items.length, label).toBeGreaterThan(0)
+          const lines = out.items.filter((i) => i.t === 'line').length
+          expect(lines, label).toBeLessThanOrEqual(1500 * 5)
+          const bad = out.items.some((item) =>
+            Object.values(item).some(
+              (v) => typeof v === 'number' && !Number.isFinite(v),
+            ),
+          )
+          expect(bad, label).toBe(false)
+        }
+      }
+    },
+  )
+
+  it('lays out the 8D cases quickly', () => {
+    const t0 = performance.now()
+    for (const type of ['hypercube', 'prism', 'torus', 'sphere']) {
+      const content = explainShape({
+        type,
+        dim: 8,
+        sides: 12,
+        projection: 'perspective',
+      })
+      for (const block of diagramsOf(content)) layoutDiagram(block.diagram)
+    }
+    expect(performance.now() - t0).toBeLessThan(500)
   })
 })

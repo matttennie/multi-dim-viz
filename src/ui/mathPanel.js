@@ -12,12 +12,14 @@
  *
  * The content comes from explainShape() (src/math/explain.js). Prose is built
  * with text nodes only; TeX goes through KaTeX, whose HTML is generated from
- * our own constants, so it is the only thing set with innerHTML.
+ * our own constants, so it is the only thing set with innerHTML. Diagrams are
+ * SVG built with createElementNS (src/ui/mathDiagrams.js).
  */
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 
 import { explainShape } from '../math/explain.js'
+import { renderDiagram } from './mathDiagrams.js'
 
 export const MATH_PANEL_ID = 'math-panel'
 
@@ -184,6 +186,24 @@ function renderBlock(block) {
       box.append(texNode(block.tex, true))
       return box
     }
+    case 'eqread':
+      return renderEqRead(block)
+    case 'eqlist': {
+      const box = tag('div', 'math-eqlist')
+      for (const tex of block.items) {
+        const row = tag('div', 'math-eqlist__row')
+        row.append(texNode(tex, false))
+        box.append(row)
+      }
+      return box
+    }
+    case 'diagram': {
+      const fig = tag('figure', 'math-fig')
+      fig.append(renderDiagram(block.diagram))
+      if (block.caption)
+        fig.append(tag('figcaption', 'math-fig__cap', block.caption))
+      return fig
+    }
     case 'note': {
       const note = tag('p', 'math-note')
       note.append(...inlineNodes(block.text))
@@ -203,15 +223,28 @@ function renderBlock(block) {
   }
 }
 
+/** An equation with its plain-English reading beside (or under) it. */
+function renderEqRead({ tex, reading, stack }) {
+  const box = tag(
+    'div',
+    stack ? 'math-eqread math-eqread--stack' : 'math-eqread',
+  )
+  const eq = tag('div', 'math-eqread__tex')
+  eq.append(texNode(tex, true))
+  const read = tag('div', 'math-eqread__read')
+  read.append(...inlineNodes(reading))
+  box.append(eq, read)
+  return box
+}
+
 function renderCounts(rows) {
   const list = tag('div', 'math-counts')
   for (const row of rows) {
     const item = tag('div', 'math-count')
-    const box = tag('div', 'math-eq')
-    box.append(texNode(row.tex, true))
-    const why = tag('p', 'math-count__why')
-    why.append(...inlineNodes(row.why))
-    item.append(tag('div', 'math-count__label', row.label), box, why)
+    item.append(
+      tag('div', 'math-count__label', row.label),
+      renderEqRead({ tex: row.tex, reading: row.why, stack: true }),
+    )
     list.append(item)
   }
   return list

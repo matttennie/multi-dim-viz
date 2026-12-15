@@ -3,39 +3,40 @@
 Auto-generated structural summary. Regenerate with:
     python3 scripts/generate-repo-map.py
 
-Heuristic extraction (regex exports + import-graph PageRank). 15 source files across ['src', 'scripts', 'tests'].
+Heuristic extraction (regex exports + import-graph PageRank). 16 source files across ['src', 'scripts', 'tests'].
 
 ## Most-depended-on files (PageRank · inbound imports)
 
-- `src/render/colors.js`  (in:3)  — colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
-- `src/geometry/shapes.js`  (in:5)  — GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
-- `src/math/ndmath.js`  (in:5)  — PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
-- `src/math/explain.js`  (in:2)  — TORUS, SPHERE, MOBIUS, coilTerm, explainShape, binom
+- `src/geometry/shapes.js`  (in:7)  — GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
+- `src/render/colors.js`  (in:4)  — colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
+- `src/math/ndmath.js`  (in:7)  — PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
 - `src/math/motion.js`  (in:3)  — HIDDEN_DEPTH_PULSE, applyShapeChange
+- `src/math/explain.js`  (in:2)  — TORUS, MOBIUS, explainShape
+- `src/ui/mathDiagrams.js`  (in:2)  — layoutDiagram, renderDiagram
 - `src/render/linesRenderer.js`  (in:1)  — LinesRenderer
 - `src/render/planesRenderer.js`  (in:1)  — PlanesRenderer
 - `src/ui/fps.js`  (in:1)  — FpsMeter
 - `src/ui/mathPanel.js`  (in:1)  — MATH_PANEL_ID, createMathPanel
-- `src/ui/panel.js`  (in:1)  — createPanel
 
 ## Structure by directory
+
+### src/geometry/
+- shapes.js  (719 loc): GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
 
 ### src/render/
 - colors.js  (103 loc): colorForAxis, axisHex, dominantAxis, dominantAxisOfFace
 - linesRenderer.js  (103 loc): LinesRenderer
 - planesRenderer.js  (128 loc): PlanesRenderer
 
-### src/geometry/
-- shapes.js  (719 loc): GEOMETRY_LIMITS, SHAPES, shapeLimits, countTriangles, buildShape
-
 ### src/math/
 - ndmath.js  (158 loc): PROJECT_DISTANCE, makeAutoRotations, advanceRotations, rotatePoints, projectTo3D
-- explain.js  (791 loc): TORUS, SPHERE, MOBIUS, coilTerm, explainShape, binom
 - motion.js  (35 loc): HIDDEN_DEPTH_PULSE, applyShapeChange
+- explain.js  (1182 loc): TORUS, MOBIUS, explainShape
 
 ### src/ui/
+- mathDiagrams.js  (605 loc): layoutDiagram, renderDiagram
 - fps.js  (26 loc): FpsMeter
-- mathPanel.js  (251 loc): MATH_PANEL_ID, createMathPanel
+- mathPanel.js  (284 loc): MATH_PANEL_ID, createMathPanel
 - panel.js  (482 loc): createPanel
 
 ### scripts/
@@ -45,6 +46,6 @@ Heuristic extraction (regex exports + import-graph PageRank). 15 source files ac
 - main.js  (363 loc)
 
 ### tests/
-- explain.test.js  (330 loc)
+- explain.test.js  (348 loc)
 - geometry.test.js  (270 loc)
 - motion.test.js  (87 loc)
