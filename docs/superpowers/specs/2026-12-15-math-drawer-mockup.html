@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Math drawer mockup v3</title>
+    <style>
+      :root {
+        --panel-bg: rgba(18, 18, 22, 0.94);
+        --panel-border: rgba(255, 255, 255, 0.12);
+        --fg: #e8e8ef;
+        --dim: #9aa0ad;
+        --accent: #5ad1ff;
+        --cyan: #7fe7ff;
+        --pink: #ff5d8f;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #1b1b20;
+        color: var(--fg);
+        font:
+          14px/1.55 system-ui,
+          -apple-system,
+          sans-serif;
+        padding: 20px;
+      }
+      .banner {
+        max-width: 1100px;
+        margin: 0 auto 14px;
+        padding: 10px 14px;
+        background: #2a2a33;
+        border-radius: 8px;
+        color: var(--dim);
+        font-size: 13.5px;
+      }
+      .banner b {
+        color: var(--fg);
+      }
+
+      /* fake app window */
+      .app {
+        position: relative;
+        max-width: 1100px;
+        height: 2650px;
+        margin: 0 auto;
+        background: #000;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 1px solid #333;
+      }
+      .app-label {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: #555;
+        font-size: 12px;
+      }
+      .canvas-shape {
+        position: absolute;
+        left: 560px;
+        top: 140px;
+        opacity: 0.85;
+      }
+      .controls {
+        position: absolute;
+        top: 12px;
+        right: 14px;
+        width: 210px;
+        background: var(--panel-bg);
+        border: 1px solid var(--panel-border);
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-size: 12.5px;
+        color: var(--dim);
+      }
+      .controls div {
+        padding: 3px 0;
+        display: flex;
+        justify-content: space-between;
+      }
+      .controls .btn {
+        margin-top: 6px;
+        text-align: center;
+        background: rgba(90, 209, 255, 0.25);
+        color: var(--fg);
+        border-radius: 6px;
+        padding: 4px;
+        display: block;
+      }
+
+      .drawer {
+        position: absolute;
+        top: 12px;
+        left: 14px;
+        width: 420px;
+        background: var(--panel-bg);
+        border: 1px solid var(--panel-border);
+        border-radius: 12px;
+      }
+      .drawer header {
+        padding: 16px 18px 12px;
+        border-bottom: 1px solid var(--panel-border);
+        display: flex;
+        justify-content: space-between;
+      }
+      .drawer h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+      .sub {
+        margin: 2px 0 0;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      .close {
+        color: var(--dim);
+        font-size: 20px;
+      }
+      section {
+        padding: 14px 18px 6px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      h3 {
+        margin: 0 0 8px;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+      p {
+        margin: 0 0 10px;
+      }
+      .note {
+        color: var(--dim);
+        font-size: 13px;
+      }
+      .fig {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-radius: 8px;
+        padding: 8px 6px 4px;
+        margin: 4px 0 12px;
+      }
+      .fig svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .cap {
+        text-align: center;
+        font-size: 11.5px;
+        color: var(--dim);
+        margin: 2px 0;
+      }
+
+      /* equation + plain-English reading, side by side */
+      .eqrow {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 14px;
+        align-items: center;
+        background: rgba(90, 209, 255, 0.06);
+        border-left: 2px solid var(--accent);
+        border-radius: 4px;
+        padding: 8px 12px;
+        margin: 4px 0 12px;
+      }
+      .eq {
+        font-family: 'Times New Roman', serif;
+        font-size: 17px;
+        white-space: nowrap;
+      }
+      .eq i {
+        font-style: italic;
+      }
+      .read {
+        font-size: 13px;
+        color: var(--dim);
+      }
+      .read::before {
+        content: '= ';
+        color: var(--accent);
+      }
+      .pink {
+        color: var(--pink);
+      }
+      .eqcol {
+        background: rgba(90, 209, 255, 0.06);
+        border-left: 2px solid var(--accent);
+        border-radius: 4px;
+        padding: 8px 12px;
+        margin: 4px 0 12px;
+      }
+      .eqcol .eq {
+        display: block;
+        margin: 2px 0;
+      }
+
+      .chips {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin: 6px 0 12px;
+        padding: 0;
+        list-style: none;
+      }
+      .chip {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        min-width: 38px;
+        padding: 4px 6px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.06);
+        font-size: 12px;
+      }
+      .chip b {
+        font-size: 14px;
+      }
+      .chip span {
+        color: var(--dim);
+        font-size: 10.5px;
+      }
+      .chip.cur {
+        background: rgba(90, 209, 255, 0.22);
+        outline: 1px solid var(--accent);
+      }
+      dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 12px;
+        margin: 0 0 10px;
+        font-size: 13px;
+      }
+      dt {
+        font-family: 'Times New Roman', serif;
+        font-size: 15px;
+      }
+      dd {
+        margin: 0;
+        color: var(--dim);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="banner">
+      <b>How to read this:</b> this is the whole app window. The 3D view and
+      control panel are placeholders. The panel on the left is the
+      <b>Math drawer</b>, slid open over the 3D view. It's shown for the 4D
+      hypercube, scrolled all the way so you can see everything. Each equation
+      now sits <b>right next to its picture</b>, with a plain-English reading.
+    </div>
+
+    <div class="app">
+      <span class="app-label">3D view (placeholder)</span>
+      <svg
+        class="canvas-shape"
+        id="bg"
+        width="420"
+        height="420"
+        viewBox="0 0 420 420"
+      ></svg>
+      <div class="controls">
+        <div><span>Shape</span><span>Hypercube</span></div>
+        <div><span>Dimensions</span><span>4</span></div>
+        <div><span>Rotate</span><span>✓</span></div>
+        <div><span>Shape Change</span><span>✓</span></div>
+        <span class="btn">Show the math</span>
+      </div>
+
+      <aside class="drawer">
+        <header>
+          <div>
+            <h2>4D Hypercube</h2>
+            <p class="sub">the tesseract</p>
+          </div>
+          <span class="close">×</span>
+        </header>
+
+        <section>
+          <h3>1 · Climbing to 4D</h3>
+          <p>
+            Every step up uses the same move:
+            <b
+              >slide a copy of the shape in a brand-new direction, then join
+              each corner to its copy.</b
+            >
+          </p>
+          <div class="fig">
+            <svg id="cubeLadder" viewBox="0 0 400 110"></svg>
+            <p class="cap">dashed = the edges each new direction adds</p>
+          </div>
+          <p>
+            In numbers, a new direction is just <b>one more number</b> in every
+            point's address:
+          </p>
+          <div class="eqcol">
+            <span class="eq">2D: (<i>x</i>₁, <i>x</i>₂)</span>
+            <span class="eq">3D: (<i>x</i>₁, <i>x</i>₂, <i>x</i>₃)</span>
+            <span class="eq"
+              >4D: (<i>x</i>₁, <i>x</i>₂, <i>x</i>₃,
+              <span class="pink"><i>x</i>₄</span>)</span
+            >
+          </div>
+          <p class="note">
+            You can't point in the 4th direction, but you can write it down. The
+            math doesn't care whether you can picture it.
+          </p>
+        </section>
+
+        <section>
+          <h3>2 · The shape as an equation</h3>
+          <p>The whole hypercube fits in one short rule:</p>
+          <div class="eqrow">
+            <span class="eq"
+              ><i>x<sub>k</sub></i> = ±1</span
+            >
+            <span class="read"
+              >every number in a corner's address is either +1 or −1</span
+            >
+          </div>
+          <p>
+            Here it is on a square. Two numbers, each ±1, gives 4 corners.
+            Corners joined by an edge <b>differ in exactly one number</b>:
+          </p>
+          <div class="fig">
+            <svg id="square" viewBox="0 0 400 150"></svg>
+            <p class="cap">
+              highlighted edge: only the 1st number changes (−1 → +1)
+            </p>
+          </div>
+          <p>
+            Add a 4th number and the rule splits the tesseract into two cubes
+            you can find on screen:
+          </p>
+          <div class="fig">
+            <svg id="tessLabels" viewBox="0 0 400 170"></svg>
+            <p class="cap">
+              same cube twice; the dashed pink edges are where only <i>x</i>₄
+              changes
+            </p>
+          </div>
+          <div class="eqrow">
+            <span class="eq"
+              >|<i>x<sub>k</sub></i
+              >| ≤ 1</span
+            >
+            <span class="read"
+              >every number between −1 and +1: the solid block, inside filled
+              in</span
+            >
+          </div>
+        </section>
+
+        <section>
+          <h3>3 · Reading the picture</h3>
+          <p>
+            A cube drawn on paper looks like a small square inside a big one.
+            The small square isn't smaller, it's the back face, farther away.
+          </p>
+          <div class="fig">
+            <svg id="shadows" viewBox="0 0 400 130"></svg>
+            <p class="cap">
+              a 3D cube flattened to 2D &nbsp;→&nbsp; a 4D cube flattened to 3D
+            </p>
+          </div>
+          <p>
+            The screen does the same one level up. The 4th number decides how
+            big each corner is drawn:
+          </p>
+          <div class="eqrow">
+            <span class="eq"
+              >size = <sup>3</sup>⁄<sub
+                >3 − <span class="pink"><i>x</i>₄</span></sub
+              ></span
+            >
+            <span class="read"
+              >bigger <i>x</i>₄ means closer, drawn bigger</span
+            >
+          </div>
+          <p>
+            <span class="pink"><i>x</i>₄</span> = +1 gives 3⁄2 = 1.5, the big
+            outer cube. <span class="pink"><i>x</i>₄</span> = −1 gives 3⁄4 =
+            0.75, the small inner one. That's why one looks twice the size of
+            the other, even though they're the same cube.
+          </p>
+          <p class="note">
+            Ortho skips the sizing and simply drops <i>x</i>₄, so the two cubes
+            land on top of each other.
+          </p>
+        </section>
+
+        <section>
+          <h3>4 · When it turns</h3>
+          <p>
+            Spin a cube in front of a lamp and its shadow stretches and swaps
+            faces, even though the cube never changes. Shape Change turns the
+            tesseract through the 4th direction:
+          </p>
+          <div class="eqrow">
+            <span class="eq"
+              ><i>x</i>₃′ = <i>x</i>₃ cos θ −
+              <span class="pink"><i>x</i>₄</span> sin θ<br /><span class="pink"
+                ><i>x</i>₄</span
+              >′ = <i>x</i>₃ sin θ + <span class="pink"><i>x</i>₄</span> cos
+              θ</span
+            >
+            <span class="read"
+              >depth and the 4th number trade places as θ grows; <i>x</i>₁ and
+              <i>x</i>₂ don't change</span
+            >
+          </div>
+          <div class="fig">
+            <svg id="turning" viewBox="0 0 400 100"></svg>
+            <p class="cap">
+              as <i>x</i>₄ trades into depth, the far cube swings out to the
+              front
+            </p>
+          </div>
+          <p class="note">
+            Because only depth and <i>x</i>₄ mix, the shape never spins
+            left–right. It telescopes in and out.
+          </p>
+        </section>
+
+        <section>
+          <h3>5 · The pattern keeps going</h3>
+          <div class="eqrow">
+            <span class="eq"
+              >corners = 2<sup><i>n</i></sup></span
+            >
+            <span class="read"
+              >2 choices (+1 or −1) for each of <i>n</i> numbers: 2 × 2 × 2 × 2
+              = 16</span
+            >
+          </div>
+          <ul class="chips" id="chips"></ul>
+          <p>
+            You don't need to picture 8D to know it has 256 corners. The pattern
+            tells you.
+          </p>
+        </section>
+
+        <section>
+          <h3>Symbols</h3>
+          <dl>
+            <dt>
+              <i>x<sub>k</sub></i>
+            </dt>
+            <dd>the k-th number in a point's address</dd>
+            <dt>±1</dt>
+            <dd>"plus or minus 1": either +1 or −1</dd>
+            <dt>|<i>x</i>|</dt>
+            <dd>the number without its sign: |−3| = 3</dd>
+            <dt>
+              2<sup><i>n</i></sup>
+            </dt>
+            <dd>2 multiplied by itself n times</dd>
+            <dt>cos θ, sin θ</dt>
+            <dd>walk angle θ around a circle: you're at (cos θ, sin θ)</dd>
+          </dl>
+        </section>
+      </aside>
+    </div>
+
+    <script>
+      const CYAN = '#7fe7ff',
+        PINK = '#ff5d8f',
+        DIM = '#9aa0ad',
+        WHITE = '#fff'
+      const NS = 'http://www.w3.org/2000/svg'
+      function el(name, attrs, parent) {
+        const n = document.createElementNS(NS, name)
+        for (const k in attrs) n.setAttribute(k, attrs[k])
+        parent.appendChild(n)
+        return n
+      }
+      function text(svg, x, y, s, color = DIM, size = 11, anchor = 'middle') {
+        const t = el(
+          'text',
+          {
+            x,
+            y,
+            fill: color,
+            'font-size': size,
+            'text-anchor': anchor,
+            'font-family': 'system-ui',
+          },
+          svg,
+        )
+        t.textContent = s
+        return t
+      }
+      function cubeVerts(n) {
+        const out = []
+        for (let m = 0; m < 2 ** n; m++)
+          out.push(Array.from({ length: n }, (_, i) => ((m >> i) & 1 ? 1 : -1)))
+        return out
+      }
+      function proj(v, cx, cy, s, inner = 0.5) {
+        const [x = 0, y = 0, z = 0, w] = v
+        const X = x + 0.5 * z,
+          Y = -y - 0.5 * z
+        const f = w === undefined ? 1 : w > 0 ? 1 : inner
+        return [cx + X * s * f, cy + Y * s * f]
+      }
+      function drawCube(svg, n, cx, cy, s, opts = {}) {
+        const V = cubeVerts(n)
+        for (let a = 0; a < V.length; a++)
+          for (let b = a + 1; b < V.length; b++) {
+            const diff = V[a]
+              .map((c, i) => (c !== V[b][i] ? i : -1))
+              .filter((i) => i >= 0)
+            if (diff.length !== 1) continue
+            const axis = diff[0]
+            const [x1, y1] = proj(V[a], cx, cy, s, opts.inner),
+              [x2, y2] = proj(V[b], cx, cy, s, opts.inner)
+            const isNew = opts.dashNewest !== false && axis === n - 1
+            el(
+              'line',
+              {
+                x1,
+                y1,
+                x2,
+                y2,
+                stroke: axis >= 3 ? PINK : CYAN,
+                'stroke-width': opts.w || 1.6,
+                'stroke-dasharray': isNew ? '3 3' : '',
+              },
+              svg,
+            )
+          }
+        for (const v of V) {
+          const [x, y] = proj(v, cx, cy, s, opts.inner)
+          el('circle', { cx: x, cy: y, r: opts.r || 2, fill: WHITE }, svg)
+        }
+      }
+
+      // placeholder tesseract on the "canvas"
+      drawCube(document.getElementById('bg'), 4, 190, 230, 120, {
+        inner: 0.5,
+        dashNewest: false,
+        w: 1.4,
+        r: 3,
+      })
+
+      // 1 ladder
+      {
+        const svg = document.getElementById('cubeLadder'),
+          xs = [30, 105, 180, 265, 352],
+          cy = 52
+        el('circle', { cx: xs[0], cy, r: 3, fill: WHITE }, svg)
+        drawCube(svg, 1, xs[1], cy, 16)
+        drawCube(svg, 2, xs[2], cy, 16)
+        drawCube(svg, 3, xs[3], cy + 4, 15)
+        drawCube(svg, 4, xs[4], cy + 4, 22, { inner: 0.45 })
+        ;[
+          '0D point',
+          '1D line',
+          '2D square',
+          '3D cube',
+          '4D tesseract',
+        ].forEach((l, i) =>
+          text(svg, xs[i], 104, l, i === 4 ? WHITE : DIM, i === 4 ? 12 : 11),
+        )
+        el(
+          'rect',
+          {
+            x: 306,
+            y: 4,
+            width: 92,
+            height: 106,
+            rx: 8,
+            fill: 'none',
+            stroke: '#5ad1ff',
+          },
+          svg,
+        )
+      }
+
+      // 2 square with labeled corners
+      {
+        const svg = document.getElementById('square'),
+          cx = 200,
+          cy = 75,
+          s = 45
+        const P = ([x, y]) => [cx + x * s, cy - y * s]
+        const corners = [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ]
+        corners.forEach((c, i) => {
+          const d = corners[(i + 1) % 4]
+          const [x1, y1] = P(c),
+            [x2, y2] = P(d)
+          const hi = i === 0
+          el(
+            'line',
+            {
+              x1,
+              y1,
+              x2,
+              y2,
+              stroke: hi ? WHITE : CYAN,
+              'stroke-width': hi ? 3 : 1.6,
+            },
+            svg,
+          )
+        })
+        corners.forEach((c) => {
+          const [x, y] = P(c)
+          el('circle', { cx: x, cy: y, r: 3.5, fill: WHITE }, svg)
+          const lbl = `(${c[0] > 0 ? '+1' : '−1'}, ${c[1] > 0 ? '+1' : '−1'})`
+          text(
+            svg,
+            x + (c[0] > 0 ? 12 : -12),
+            y + (c[1] > 0 ? -6 : 16),
+            lbl,
+            WHITE,
+            13,
+            c[0] > 0 ? 'start' : 'end',
+          )
+        })
+      }
+
+      // 2 tesseract with x4 labels
+      {
+        const svg = document.getElementById('tessLabels')
+        drawCube(svg, 4, 150, 92, 42, { inner: 0.5 })
+        text(svg, 250, 40, 'outer cube', CYAN, 12, 'start')
+        text(svg, 250, 56, 'all corners: x₄ = +1', WHITE, 12, 'start')
+        text(svg, 250, 100, 'inner cube', CYAN, 12, 'start')
+        text(svg, 250, 116, 'all corners: x₄ = −1', WHITE, 12, 'start')
+        el(
+          'line',
+          {
+            x1: 245,
+            y1: 46,
+            x2: 205,
+            y2: 46,
+            stroke: DIM,
+            'stroke-width': 1,
+            'marker-end': '',
+          },
+          svg,
+        )
+        el(
+          'line',
+          { x1: 245, y1: 106, x2: 172, y2: 90, stroke: DIM, 'stroke-width': 1 },
+          svg,
+        )
+      }
+
+      // 3 paper cube -> screen tesseract
+      {
+        const svg = document.getElementById('shadows'),
+          cx = 95,
+          cy = 62,
+          o = 40,
+          i = 18
+        const outer = [
+            [-o, -o],
+            [o, -o],
+            [o, o],
+            [-o, o],
+          ],
+          inner = outer.map(([x, y]) => [(x * i) / o, (y * i) / o])
+        const poly = (pts) =>
+          pts.map(([x, y]) => `${cx + x},${cy + y}`).join(' ')
+        el(
+          'polygon',
+          {
+            points: poly(outer),
+            fill: 'none',
+            stroke: CYAN,
+            'stroke-width': 1.6,
+          },
+          svg,
+        )
+        el(
+          'polygon',
+          {
+            points: poly(inner),
+            fill: 'none',
+            stroke: CYAN,
+            'stroke-width': 1.6,
+          },
+          svg,
+        )
+        outer.forEach(([x, y], k) =>
+          el(
+            'line',
+            {
+              x1: cx + x,
+              y1: cy + y,
+              x2: cx + inner[k][0],
+              y2: cy + inner[k][1],
+              stroke: CYAN,
+              'stroke-width': 1.6,
+              'stroke-dasharray': '3 3',
+            },
+            svg,
+          ),
+        )
+        text(svg, cx, 122, 'cube on paper')
+        text(svg, 200, 66, '→', DIM, 18)
+        drawCube(svg, 4, 305, 66, 30, { inner: 0.5 })
+        text(svg, 305, 122, 'tesseract on screen')
+      }
+
+      // 4 turning (sketch)
+      {
+        const svg = document.getElementById('turning')
+        ;[0.5, 0.72, 1.0, 1.4].forEach((f, k) =>
+          drawCube(svg, 4, 55 + k * 97, 52, 16 / Math.max(1, f * 0.85), {
+            inner: f,
+          }),
+        )
+        for (let k = 0; k < 3; k++) text(svg, 103 + k * 97, 56, '→', DIM, 14)
+      }
+
+      // 5 chips
+      {
+        const ul = document.getElementById('chips')
+        for (let d = 0; d <= 8; d++) {
+          const li = document.createElement('li')
+          li.className = 'chip' + (d === 4 ? ' cur' : '')
+          li.innerHTML = `<b>${2 ** d}</b><span>${d}D</span>`
+          ul.appendChild(li)
+        }
+      }
+    </script>
+  </body>
+</html>
