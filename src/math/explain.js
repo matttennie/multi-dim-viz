@@ -1100,12 +1100,8 @@ function mobius(n, sides) {
     {
       type: 'ladder',
       items: [
-        {
-          label: '1D',
-          sub: 'a strip',
-          diagram: { shape: { type: 'hypercube', dim: 1, sides: 0 } },
-        },
-        { label: '2D', sub: 'flat ring', diagram: { type: 'ring' } },
+        { label: '2D', sub: 'a strip', diagram: { type: 'band' } },
+        { label: '2D', sub: 'ends joined', diagram: { type: 'ring' } },
         {
           label: '3D',
           sub: 'half-twist',
@@ -1113,7 +1109,7 @@ function mobius(n, sides) {
         },
       ],
       current: 2,
-      alt: 'Three pictures: a straight strip, a flat ring made by joining its ends with no twist, and the Möbius strip, made with a half-twist. The Möbius strip is outlined.',
+      alt: 'Three pictures: a flat strip, a flat ring made by joining its ends with no twist, and the Möbius strip, made with a half-twist. The Möbius strip is outlined.',
     },
     'a flat ring needs only 2 directions; the twist needs a 3rd',
   )

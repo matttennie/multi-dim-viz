@@ -19,7 +19,7 @@
  *   split   { shape, callouts:[{ axis, sign, title, sub }] }
  *   paper   { shape, projection, rightLabel }  paper cube -> shape on screen
  *   flat    { points:[{x,y,label?}], edges, highlight?, circle?, spokes? }
- *   slices, circles2, flip, ring   small hand-built pictures
+ *   slices, circles2, flip, ring, band   small hand-built pictures
  * Every top-level spec also carries `alt` (the aria-label).
  */
 import { buildShape } from '../geometry/shapes.js'
@@ -443,6 +443,19 @@ function ring(box) {
   ]
 }
 
+function band(box) {
+  const w = box.w - 12
+  const h = Math.max(10, box.h * 0.26)
+  const x = box.x + (box.w - w) / 2
+  const y = box.y + (box.h - h) / 2
+  return [
+    path(`M${x} ${y} H${x + w} V${y + h} H${x} Z`, {
+      stroke: axisHex(0),
+      width: 1.4,
+    }),
+  ]
+}
+
 function flip() {
   const items = []
   const L = (x, dir) => {
@@ -457,9 +470,9 @@ function flip() {
     L(90, 1),
     L(310, -1),
     path('M130 40 Q200 -4 270 40', { stroke: axisHex(2), width: 1.6 }),
-    { t: 'poly', points: '270,40 261,31 259,43', fill: axisHex(2) },
-    text(200, 52, 'lift out through the 3rd direction', { size: 10.5 }),
-    text(200, 66, 'and flip it over', { size: 10.5 }),
+    { t: 'poly', points: '270,40 263.1,30.3 258.3,37.9', fill: axisHex(2) },
+    text(200, 70, 'lift out through the 3rd direction', { size: 10.5 }),
+    text(200, 84, 'and flip it over', { size: 10.5 }),
     text(90, 122, 'an L, facing right'),
     text(310, 122, 'its mirror image'),
   )
@@ -480,6 +493,7 @@ const LAYOUTS = {
 /** Lay a sub-diagram (a ladder cell) out inside `box`. */
 function layoutIn(spec, box) {
   if (spec.type === 'ring') return ring(box)
+  if (spec.type === 'band') return band(box)
   return thumb(spec, box)
 }
 
