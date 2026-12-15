@@ -4,7 +4,7 @@
  * createMathPanel(options?) -> {
  *   el,            // the <aside> to append to document.body
  *   update(state), // { type, dim, sides, projection }; renders when open
- *   open(), close(), toggle(), isOpen(),
+ *   toggle(),      // open the drawer if closed, close it if open
  * }
  *
  * options = { onChange(open, restoreFocus) }  // after every open/close;
@@ -21,7 +21,7 @@ import 'katex/dist/katex.min.css'
 import { explainShape } from '../math/explain.js'
 import { renderDiagram } from './mathDiagrams.js'
 
-export const MATH_PANEL_ID = 'math-panel'
+const MATH_PANEL_ID = 'math-panel'
 
 export function createMathPanel(options = {}) {
   const { onChange } = options
@@ -111,10 +111,7 @@ export function createMathPanel(options = {}) {
   return {
     el,
     update,
-    open: () => setOpen(true),
-    close: () => setOpen(false),
     toggle: () => setOpen(!isOpenNow),
-    isOpen: () => isOpenNow,
   }
 }
 
@@ -179,13 +176,6 @@ function renderSection(section) {
 
 function renderBlock(block) {
   switch (block.kind) {
-    case 'h':
-      return tag('h4', 'math-h', block.text)
-    case 'eq': {
-      const box = tag('div', 'math-eq')
-      box.append(texNode(block.tex, true))
-      return box
-    }
     case 'eqread':
       return renderEqRead(block)
     case 'eqlist': {

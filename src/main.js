@@ -20,8 +20,12 @@ import { FpsMeter } from './ui/fps.js'
 // Application state
 // ---------------------------------------------------------------------------
 const DEFAULT_DIM = 3
+// Pointer travel, in pixels, before a press counts as a drag.
 const MANUAL_DRAG_PX = 6
+// Release speed, in pixels per second, that hands motion back to auto-rotate.
 const FLING_PX_PER_SECOND = 850
+// Angular speeds, in radians per second. The shape-change speed advances the
+// phase of the hidden-depth pulse.
 const SPACE_ROTATION_X_SPEED = 0.11
 const SPACE_ROTATION_Y_SPEED = 0.235
 const SHAPE_CHANGE_SPEED = 0.45
@@ -75,7 +79,8 @@ const camera = new THREE.PerspectiveCamera(
 )
 camera.position.set(0, 0, 4.2)
 
-// Manual rotate (drag) + zoom. Pan/keyboard disabled => "no camera movement controls".
+// Drag to orbit, scroll or pinch to zoom. Panning is off and keyboard control
+// is not enabled.
 const controls = new OrbitControls(camera, canvas)
 controls.enablePan = false
 controls.enableDamping = true
@@ -85,8 +90,9 @@ controls.zoomSpeed = 0.9
 controls.minDistance = 1.2
 controls.maxDistance = 18
 
-// Lighting — only relevant to "planes" mode (line materials ignore lights).
-// A single external key light so light visibly plays across morphing surfaces.
+// Lighting. Only Planes mode uses lights (line materials ignore them): a dim
+// ambient light, a point key light outside the shape that plays across the
+// faces as they morph, and a faint blue fill from the opposite side.
 const ambient = new THREE.AmbientLight(0xffffff, 0.22)
 scene.add(ambient)
 const keyLight = new THREE.PointLight(0xffffff, 60, 0, 2)
@@ -124,7 +130,6 @@ let shape = null // { vertices:number[][], edges:[i,j][], faces:number[][] }
 let baseVertices = null // un-rotated, normalized N-D vertices
 let rotations = null // auto-rotation plane descriptors
 let activeRenderer = null
-let panel = null
 let shapeChangePhase = 0
 
 function rebuildShape() {
@@ -141,9 +146,8 @@ function rebuildShape() {
     const match = prev.find((p) => p.i === r.i && p.j === r.j)
     if (match) r.angle = match.angle
   }
-  if (panel) panel.setShapeChangeEnabled(state.dim > 3)
+  panel.setShapeChangeEnabled(state.dim > 3)
   mathPanel.update(state)
-  resolution.reset()
   applyMode(state.mode)
 }
 
@@ -177,12 +181,12 @@ function projectAndUpdate() {
 // ---------------------------------------------------------------------------
 function setSpaceRotating(on) {
   state.spaceRotating = on
-  if (panel) panel.setRotate(on)
+  panel.setRotate(on)
 }
 
 function setShapeChanging(on) {
   state.shapeChanging = on
-  if (panel) panel.setShapeChange(on)
+  panel.setShapeChange(on)
   // Toggling off returns the shape to its undeformed, canonical projection:
   // the pulse is gated inside applyShapeChange, and resetting the depth-plane
   // angles here snaps the morph back to its textbook view instead of
@@ -222,15 +226,13 @@ const mathPanel = createMathPanel({
 })
 document.body.appendChild(mathPanel.el)
 
-panel = createPanel({
+const panel = createPanel({
   shapes: SHAPES,
   state,
   onShape: (value) => {
     state.type = value
-    // New shapes start in the default 3-D view (clamped if a future shape
-    // cannot support it). The side count is clamped to the selected shape's
-    // mathematical range, so fixed-side shapes immediately show their fixed
-    // value and cannot be pushed beyond it.
+    // A new shape starts at 3D (clamped into its own dimension range) and
+    // keeps the current side count where that shape allows it.
     const lim = shapeLimits(value)
     state.dim = clamp(DEFAULT_DIM, lim.dimMin, lim.dimMax)
     state.sides = clamp(state.sides, lim.sidesMin, lim.sidesMax)
@@ -348,6 +350,7 @@ canvas.addEventListener('pointercancel', onManualPointerEnd)
 // Render loop — throttled to 60fps
 // ---------------------------------------------------------------------------
 const fps = new FpsMeter()
+
 // Cap at ~60fps. The threshold sits a hair below a true 60Hz frame (1000/62)
 // so a real 60Hz display never beat-frequency-skips a jittery frame, while
 // 120/144Hz displays are still throttled down. The modulo accumulator on
@@ -356,12 +359,24 @@ const FRAME_MS = 1000 / 62
 // Ceiling on a single simulation step so returning from a background tab
 // (where requestAnimationFrame pauses) doesn't teleport the animation.
 const MAX_STEP_MS = 100
-let lastFrame = performance.now()
-let lastRenderedAt = 0 // timestamp of the previous rendered frame
-let nearestDistance = Infinity // closest/last camera distance seen, for the zoom-out hint
 // The FPS label is refreshed at this interval, not on every frame.
 const FPS_LABEL_MS = 250
+// Zooming out past this multiple of the reference distance counts as a
+// zoom-out and restarts the resolution controller.
+const ZOOM_OUT_RESET_RATIO = 1.1
+
+// Time of the last simulation step, kept on the frame grid by the remainder
+// credit in loop().
+let lastFrame = performance.now()
+// Timestamp of the previous rendered frame (0 before the first), for frame
+// timing passed to the resolution controller.
+let lastRenderedAt = 0
+// Timestamp of the last FPS label refresh.
 let lastFpsLabelAt = 0
+// Camera distance the zoom-out check compares against. It follows the camera
+// inwards; when the camera moves out past it by ZOOM_OUT_RESET_RATIO, it jumps
+// to the new distance.
+let zoomReferenceDistance = Infinity
 
 function loop(now) {
   requestAnimationFrame(loop)
@@ -383,10 +398,12 @@ function loop(now) {
   // Zooming out makes the scene cheaper to draw, so let the resolution try
   // climbing again soon instead of waiting out a long back-off.
   const distance = camera.position.distanceTo(controls.target)
-  if (distance > nearestDistance * 1.1) {
-    nearestDistance = distance
+  if (distance > zoomReferenceDistance * ZOOM_OUT_RESET_RATIO) {
+    zoomReferenceDistance = distance
     resolution.reset()
-  } else if (distance < nearestDistance) nearestDistance = distance
+  } else if (distance < zoomReferenceDistance) {
+    zoomReferenceDistance = distance
+  }
 
   // Changing the pixel ratio clears the canvas, so do it right before a draw,
   // never after one.
@@ -426,6 +443,7 @@ window.addEventListener('resize', onResize)
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
+// Everything above only defines things; the app starts here.
 onResize()
 rebuildShape()
 requestAnimationFrame(loop)

@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Interactive visualizer for shapes in 1 to 8 dimensions: hypercubes, simplexes, tori and more, turning through their higher dimensions."
+    />
     <title>Multi-Dimensional Shape Visualizer</title>
     <link
       rel="icon"
@@ -11,7 +15,11 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <canvas id="scene"></canvas>
+    <canvas
+      id="scene"
+      role="img"
+      aria-label="Rotating drawing of the selected shape"
+    ></canvas>
     <div id="ui"></div>
     <div id="credits">
       <a

@@ -2,15 +2,17 @@
  * Picks the render resolution so the app holds its frame rate.
  *
  * createAdaptiveResolution() -> {
- *   scale,            // getter: current multiplier of the max pixel ratio (starts at 1)
- *   frame(intervalMs),// call once per RENDERED frame with the ms since the previous
- *                     // rendered frame; returns true when `scale` changed
- *   reset(),          // the workload changed (shape, mode, resize, zoom out): forget
- *                     // recent history but keep the current level
+ *   scale,             // getter: current multiplier of the max pixel ratio
+ *                      // (starts at 1)
+ *   frame(intervalMs), // call once per rendered frame with the ms since the
+ *                      // previous rendered frame; returns true when `scale`
+ *                      // changed
+ *   reset(),           // the workload changed (shape, mode, resize, zoom
+ *                      // out): forget recent history, keep the current level
  * }
  *
- * No DOM, no three, no clock: every duration comes from the intervals passed in,
- * so the behaviour is deterministic and unit-testable.
+ * No DOM, no three, no clock: every duration comes from the intervals passed
+ * in, so the behavior is deterministic and unit-testable.
  *
  * Why it works this way, in plain words:
  * - Under vsync a GPU with spare capacity and a GPU that is just keeping up both
@@ -39,21 +41,46 @@
  *   counts as at most two frames, so one hitch is not a trend.
  */
 
-export const RESOLUTION_LEVELS = Object.freeze([1, 0.75, 0.5]) // multipliers of the max pixel ratio
+// Render scale levels, as multipliers of the maximum pixel ratio. Index 0 is
+// full resolution; stepping down moves toward the end of the list.
+export const RESOLUTION_LEVELS = Object.freeze([1, 0.75, 0.5])
 
-const MIN_EXPECTED_MS = 1000 / 60 // never expect frames faster than 60 fps
-const RATE_FRAMES = 30 // raw intervals averaged to learn the display's rate
-const PAUSE_MS = 1000 // longer intervals mean the tab was paused: ignore them
-const DECISION_FRAMES = 30 // recent intervals judged for slowdown
-const STALL_CAP = 2 // one frame counts as at most this many expected intervals
-const DECIDE_FRAMES = 20 // frames needed before stepping down
-const SLOW = 1.12 // step down above this slowdown (about 1 frame in 8 missed)
-const CALM = 1.05 // step up only at or below this slowdown
-const SETTLE_FRAMES = 6 // frames ignored after a step up or reset (the canvas hitches)
-const SETTLE_DOWN_FRAMES = 40 // frames ignored after a step down (queued frames drain)
-const CLIMB_AFTER_MS = 2000 // calm time needed before probing a level up
-const CLIMB_AFTER_MAX_MS = 60000 // cap for the back-off after failed probes
-const PROBATION_MS = 4000 // minimum time after a step up in which a step down is a failed probe
+// --- Learning the display rate ---
+// Floor on the expected frame interval: never expect better than 60 fps.
+const MIN_EXPECTED_MS = 1000 / 60
+// Frame intervals averaged to learn the display rate.
+const RATE_FRAMES = 30
+// A longer interval means the tab was paused; it is ignored.
+const PAUSE_MS = 1000
+
+// --- Judging slowdown ---
+// Recent frame intervals that are judged together.
+const WINDOW_FRAMES = 30
+// One interval counts as at most this many expected intervals, so a single
+// stall is not a trend.
+const STALL_CAP = 2
+// Slowdown (mean interval / expected interval) above which frames count as
+// slow: about one frame in eight missed.
+const SLOW = 1.12
+// Slowdown at or below which frames count as calm.
+const CALM = 1.05
+
+// --- Stepping down ---
+// Intervals needed in the window before a step down is allowed.
+const MIN_FRAMES_TO_STEP_DOWN = 20
+// Intervals ignored after a step down, while already-queued frames drain.
+const SETTLE_DOWN_FRAMES = 40
+
+// --- Climbing back ---
+// Intervals ignored after a step up or a reset, while the canvas hitches.
+const SETTLE_FRAMES = 6
+// Calm time needed before probing one level up.
+const CLIMB_AFTER_MS = 2000
+// Cap on that wait, which doubles after each failed probe.
+const CLIMB_AFTER_MAX_MS = 60000
+// Shortest time after a step up during which a step down counts as a failed
+// probe.
+const PROBATION_MS = 4000
 
 const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length
 
@@ -88,17 +115,17 @@ export function createAdaptiveResolution() {
 
     const expected = Math.max(MIN_EXPECTED_MS, fastest)
     recent.push(Math.min(intervalMs, STALL_CAP * expected))
-    if (recent.length > DECISION_FRAMES) recent.shift()
+    if (recent.length > WINDOW_FRAMES) recent.shift()
     const slowdown = mean(recent) / expected
 
-    if (recent.length >= DECIDE_FRAMES && slowdown > SLOW) {
+    if (recent.length >= MIN_FRAMES_TO_STEP_DOWN && slowdown > SLOW) {
       const last = RESOLUTION_LEVELS.length - 1
       if (level >= last) {
         // Already at the lowest resolution and still slow: resolution is not
         // the cause (a fps cap, or a very weak GPU). Accept this pace as the
         // expected one so the normal rules can climb back from here.
         if (
-          recent.length >= DECISION_FRAMES &&
+          recent.length >= WINDOW_FRAMES &&
           rateWindow.length === RATE_FRAMES
         ) {
           fastest = mean(rateWindow) // the one place `fastest` may go up
@@ -114,7 +141,7 @@ export function createAdaptiveResolution() {
       return changeLevel(level + 1, SETTLE_DOWN_FRAMES)
     }
 
-    if (level > 0 && recent.length >= DECISION_FRAMES && slowdown <= CALM) {
+    if (level > 0 && recent.length >= WINDOW_FRAMES && slowdown <= CALM) {
       calmMs += intervalMs
       if (calmMs >= climbAfterMs) {
         // Probation lasts at least as long as the wait that preceded the climb.

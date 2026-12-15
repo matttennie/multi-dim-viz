@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { makeAutoRotations } from '../src/math/ndmath.js'
-import { applyShapeChange } from '../src/math/motion.js'
+import { applyShapeChange, HIDDEN_DEPTH_PULSE } from '../src/math/motion.js'
 
 describe('auto-rotation plane ownership', () => {
-  it('emits only depth-like planes, never touching x or y (regression: read as spin with Rotate off)', () => {
+  it('emits only depth planes, never one touching x or y', () => {
     // Rotating x or y through a hidden axis projects as a turntable turn
-    // about the vertical/horizontal axis — that is Rotate's job, not morph.
+    // about the vertical/horizontal axis, which belongs to Rotate, not morph.
     for (let dim = 1; dim <= 8; dim++) {
       for (const { i, j } of makeAutoRotations(dim)) {
         expect(i, `dim ${dim}`).toBeGreaterThanOrEqual(2)
@@ -16,7 +16,7 @@ describe('auto-rotation plane ownership', () => {
     }
   })
 
-  it('includes the classic z-w "inside-out" plane at dim 4 (regression: 4D morph was dead)', () => {
+  it('includes the (z, w) plane at 4D', () => {
     expect(makeAutoRotations(4)).toEqual([
       expect.objectContaining({ i: 2, j: 3 }),
     ])
@@ -47,7 +47,7 @@ describe('shape change deformation', () => {
     [1, 0, 0, -0.6],
   ]
 
-  it('is the identity when disabled, even mid-phase (regression: toggle-off froze a distorted shape)', () => {
+  it('is the identity when disabled, even mid-phase', () => {
     const out = applyShapeChange(verts4d, 2.37, false)
     expect(out).toEqual(verts4d)
   })
@@ -81,6 +81,20 @@ describe('shape change deformation', () => {
       for (const p of out) {
         expect(p.every(Number.isFinite)).toBe(true)
       }
+    }
+  })
+
+  it('moves each hidden coordinate by at most the pulse amplitude', () => {
+    // Each hidden coordinate is scaled by 1 + HIDDEN_DEPTH_PULSE * sin(...),
+    // so it changes by at most HIDDEN_DEPTH_PULSE times its own magnitude.
+    for (let phase = 0; phase < 10; phase += 0.7) {
+      const out = applyShapeChange(verts4d, phase, true)
+      verts4d.forEach((vertex, v) => {
+        const moved = Math.abs(out[v][3] - vertex[3])
+        expect(moved, `phase ${phase}`).toBeLessThanOrEqual(
+          HIDDEN_DEPTH_PULSE * Math.abs(vertex[3]) + 1e-12,
+        )
+      })
     }
   })
 })

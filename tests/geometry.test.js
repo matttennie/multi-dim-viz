@@ -9,6 +9,7 @@ import {
 } from '../src/geometry/shapes.js'
 import {
   makeAutoRotations,
+  PROJECT_DISTANCE,
   projectTo3D,
   rotatePoints,
 } from '../src/math/ndmath.js'
@@ -65,28 +66,27 @@ describe('shape generation contracts', () => {
       const lim = shapeLimits(shapeMeta.value)
       const shape = buildShape(shapeMeta.value, lim.dimMax, lim.sidesMax)
 
-      assertInvariant(
-        shape.dim >= lim.dimMin,
+      expect(
+        shape.dim,
         `${shapeMeta.value}: dim below min`,
-      )
-      assertInvariant(
-        shape.dim <= lim.dimMax,
+      ).toBeGreaterThanOrEqual(lim.dimMin)
+      expect(
+        shape.dim,
         `${shapeMeta.value}: dim above max`,
-      )
-      assertInvariant(
-        shape.vertices.length > 0,
+      ).toBeLessThanOrEqual(lim.dimMax)
+      expect(
+        shape.vertices.length,
         `${shapeMeta.value}: no vertices`,
-      )
+      ).toBeGreaterThan(0)
 
       for (const vertex of shape.vertices) {
-        assertInvariant(
-          vertex.length === shape.dim,
-          `${shapeMeta.value}: bad vertex dimension`,
+        expect(vertex.length, `${shapeMeta.value}: bad vertex dimension`).toBe(
+          shape.dim,
         )
-        assertInvariant(
+        expect(
           vertex.every(Number.isFinite),
           `${shapeMeta.value}: non-finite vertex`,
-        )
+        ).toBe(true)
       }
 
       for (const [a, b] of shape.edges) {
@@ -98,11 +98,14 @@ describe('shape generation contracts', () => {
           a < shape.vertices.length && b < shape.vertices.length,
           `${shapeMeta.value}: edge index out of range`,
         )
-        assertInvariant(a !== b, `${shapeMeta.value}: self edge`)
+        expect(a, `${shapeMeta.value}: self edge`).not.toBe(b)
       }
 
       for (const face of shape.faces) {
-        assertInvariant(face.length >= 3, `${shapeMeta.value}: degenerate face`)
+        expect(
+          face.length,
+          `${shapeMeta.value}: degenerate face`,
+        ).toBeGreaterThanOrEqual(3)
         for (const index of face) {
           assertInvariant(
             index >= 0 && index < shape.vertices.length,
@@ -112,20 +115,17 @@ describe('shape generation contracts', () => {
       }
 
       const rotated = rotatePoints(shape.vertices, makeAutoRotations(shape.dim))
-      const projected = projectTo3D(rotated, 'perspective', 3)
-      assertInvariant(
-        projected.length === shape.vertices.length,
+      const projected = projectTo3D(rotated, 'perspective', PROJECT_DISTANCE)
+      expect(
+        projected.length,
         `${shapeMeta.value}: projection length mismatch`,
-      )
+      ).toBe(shape.vertices.length)
       for (const point of projected) {
-        assertInvariant(
-          point.length === 3,
-          `${shapeMeta.value}: projection not 3D`,
-        )
-        assertInvariant(
+        expect(point.length, `${shapeMeta.value}: projection not 3D`).toBe(3)
+        expect(
           point.every(Number.isFinite),
           `${shapeMeta.value}: non-finite projection`,
-        )
+        ).toBe(true)
       }
     }
   })
@@ -236,11 +236,37 @@ describe('mathematical structure', () => {
   })
 
   it('matches a hand-computed perspective projection of a 4D point', () => {
-    // Collapsing x3 = 1 at distance 3 scales the rest by 3 / (3 - 1) = 1.5.
+    // The distance is spelled out so the arithmetic is checkable by hand:
+    // collapsing x3 = 1 at distance 3 scales the rest by 3 / (3 - 1) = 1.5.
     const [p] = projectTo3D([[0.2, -0.4, 0.6, 1]], 'perspective', 3)
     expect(p[0]).toBeCloseTo(0.3, 12)
     expect(p[1]).toBeCloseTo(-0.6, 12)
     expect(p[2]).toBeCloseTo(0.9, 12)
+  })
+
+  it('orthographic projection keeps the first three coordinates and pads with zeros', () => {
+    const out = projectTo3D(
+      [[1, 2, 3, 4, 5], [1, 2], [7]],
+      'orthographic',
+      PROJECT_DISTANCE,
+    )
+    expect(out).toEqual([
+      [1, 2, 3],
+      [1, 2, 0],
+      [7, 0, 0],
+    ])
+  })
+
+  it('perspective projection stays finite when a hidden coordinate reaches or passes the viewing distance', () => {
+    for (const hidden of [PROJECT_DISTANCE, PROJECT_DISTANCE * 2, 1e6]) {
+      const [p] = projectTo3D(
+        [[0.5, -0.5, 0.25, hidden, hidden]],
+        'perspective',
+        PROJECT_DISTANCE,
+      )
+      expect(p.length).toBe(3)
+      expect(p.every(Number.isFinite), `hidden = ${hidden}`).toBe(true)
+    }
   })
 
   it('centers every shape at the origin and normalizes max radius to 1', () => {
@@ -263,7 +289,7 @@ describe('mathematical structure', () => {
     const input = [[0.1, 0.2, 0.3, 0.4]]
     const snapshot = JSON.parse(JSON.stringify(input))
     rotatePoints(input, [{ i: 0, j: 3, angle: 1.3, speed: 0 }])
-    projectTo3D(input, 'perspective', 3)
+    projectTo3D(input, 'perspective', PROJECT_DISTANCE)
     expect(input).toEqual(snapshot)
   })
 })

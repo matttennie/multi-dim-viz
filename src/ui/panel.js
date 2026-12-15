@@ -2,10 +2,14 @@
  * Builds the top-right control panel and wires it to callbacks.
  *
  * createPanel(options) -> {
- *   el,                 // the root HTMLElement to append into #ui
- *   setFps(value),      // update the FPS readout
- *   setMathOpen(open),  // sync the "Show the math" button with the drawer
- *   focusMathButton(),  // hand focus back after the drawer closes
+ *   el,                          // the root HTMLElement to append into #ui
+ *   setFps(value),               // update the FPS readout
+ *   setRotate(on),               // reflect the Rotate switch
+ *   setShapeChange(on),          // reflect the Shape Change switch
+ *   setShapeChangeEnabled(on),   // enable or dim the Shape Change row
+ *   syncShape(type, dim, sides), // apply a shape's ranges to the steppers
+ *   setMathOpen(open),           // sync the math button with the drawer
+ *   focusMathButton(),           // hand focus back after the drawer closes
  * }
  *
  * options = {
@@ -42,25 +46,14 @@ export function createPanel(options) {
   const top = document.createElement('div')
   top.className = 'panel__top'
 
-  const seg = document.createElement('div')
-  seg.className = 'seg'
-  const linesBtn = makeSegBtn('Lines', state.mode === 'lines')
-  const planesBtn = makeSegBtn('Planes', state.mode === 'planes')
-  seg.append(linesBtn, planesBtn)
-
-  const setModeButtons = (mode) => {
-    linesBtn.classList.toggle('seg__btn--active', mode === 'lines')
-    planesBtn.classList.toggle('seg__btn--active', mode === 'planes')
-    linesBtn.setAttribute('aria-pressed', String(mode === 'lines'))
-    planesBtn.setAttribute('aria-pressed', String(mode === 'planes'))
-  }
-  linesBtn.addEventListener('click', () => {
-    setModeButtons('lines')
-    onMode('lines')
-  })
-  planesBtn.addEventListener('click', () => {
-    setModeButtons('planes')
-    onMode('planes')
+  const modeControl = makeSegmented({
+    label: 'View mode',
+    options: [
+      { value: 'lines', text: 'Lines' },
+      { value: 'planes', text: 'Planes' },
+    ],
+    value: state.mode,
+    onChange: onMode,
   })
 
   const fps = document.createElement('div')
@@ -70,7 +63,7 @@ export function createPanel(options) {
   fpsValue.textContent = '60'
   fps.append('FPS ', fpsValue)
 
-  top.append(seg, fps)
+  top.append(modeControl.el, fps)
   el.append(top)
   el.append(divider())
 
@@ -85,12 +78,9 @@ export function createPanel(options) {
     onChange: (value) => onShape(value),
   })
   const shapeRow = document.createElement('div')
-  shapeRow.className = 'panel__row'
-  // Stack the label above the full-width dropdown.
-  shapeRow.style.flexDirection = 'column'
-  shapeRow.style.alignItems = 'stretch'
-  shapeRow.style.gap = '6px'
-  shapeRow.append(label('Shape'), dropdown.el)
+  // The label stacks above the full-width dropdown.
+  shapeRow.className = 'panel__row panel__row--stack'
+  shapeRow.append(makeLabel('Shape'), dropdown.el)
   el.append(shapeRow)
 
   // --- Dimensions stepper --------------------------------------------------
@@ -119,22 +109,17 @@ export function createPanel(options) {
   // after it clamps state into the newly selected shape's range.
   function syncShape(type, dim, sides) {
     const lim = shapeLimits(type)
+    const dimFixed = lim.dimMin === lim.dimMax
     dimStepper.setRange(lim.dimMin, lim.dimMax)
     dimStepper.setValue(dim)
-    dimStepper.setDisabled(lim.dimMin === lim.dimMax)
-    dimRow.classList.toggle('panel__row--disabled', lim.dimMin === lim.dimMax)
+    dimStepper.setDisabled(dimFixed)
+    dimRow.classList.toggle('panel__row--disabled', dimFixed)
     sidesStepper.setRange(lim.sidesMin, lim.sidesMax)
     sidesStepper.setValue(sides)
     sidesStepper.setDisabled(!lim.usesSides)
     sidesRow.classList.toggle('panel__row--disabled', !lim.usesSides)
   }
-  dimStepper.setDisabled(initLim.dimMin === initLim.dimMax)
-  dimRow.classList.toggle(
-    'panel__row--disabled',
-    initLim.dimMin === initLim.dimMax,
-  )
-  sidesStepper.setDisabled(!initLim.usesSides)
-  sidesRow.classList.toggle('panel__row--disabled', !initLim.usesSides)
+  syncShape(state.type, state.dim, state.sides)
 
   el.append(divider())
 
@@ -151,26 +136,16 @@ export function createPanel(options) {
   el.append(shapeChangeRow)
 
   // --- Projection toggle (perspective <-> orthographic) --------------------
-  const projWrap = document.createElement('div')
-  projWrap.className = 'seg'
-  const perspBtn = makeSegBtn('Persp', state.projection === 'perspective')
-  const orthoBtn = makeSegBtn('Ortho', state.projection === 'orthographic')
-  projWrap.append(perspBtn, orthoBtn)
-  const setProjButtons = (p) => {
-    perspBtn.classList.toggle('seg__btn--active', p === 'perspective')
-    orthoBtn.classList.toggle('seg__btn--active', p === 'orthographic')
-    perspBtn.setAttribute('aria-pressed', String(p === 'perspective'))
-    orthoBtn.setAttribute('aria-pressed', String(p === 'orthographic'))
-  }
-  perspBtn.addEventListener('click', () => {
-    setProjButtons('perspective')
-    onProjection('perspective')
+  const projectionControl = makeSegmented({
+    label: 'Projection',
+    options: [
+      { value: 'perspective', text: 'Persp' },
+      { value: 'orthographic', text: 'Ortho' },
+    ],
+    value: state.projection,
+    onChange: onProjection,
   })
-  orthoBtn.addEventListener('click', () => {
-    setProjButtons('orthographic')
-    onProjection('orthographic')
-  })
-  el.append(row('Projection', projWrap))
+  el.append(row('Projection', projectionControl.el))
 
   // --- Math drawer toggle --------------------------------------------------
   el.append(divider())
@@ -220,33 +195,57 @@ export function createPanel(options) {
 // ---------------------------------------------------------------------------
 // Small DOM helpers
 // ---------------------------------------------------------------------------
-function makeSegBtn(text, active) {
-  const b = document.createElement('button')
-  b.className = 'seg__btn' + (active ? ' seg__btn--active' : '')
-  b.textContent = text
-  b.type = 'button'
-  b.setAttribute('aria-pressed', String(active))
-  return b
+// A group of mutually exclusive buttons. Clicking one marks it active, then
+// reports its value.
+function makeSegmented({ label, options, value, onChange }) {
+  const group = document.createElement('div')
+  group.className = 'seg'
+  group.setAttribute('role', 'group')
+  group.setAttribute('aria-label', label)
+
+  const buttons = options.map((option) => {
+    const button = document.createElement('button')
+    button.className = 'seg__btn'
+    button.type = 'button'
+    button.textContent = option.text
+    button.addEventListener('click', () => {
+      setActive(option.value)
+      onChange(option.value)
+    })
+    return button
+  })
+
+  function setActive(active) {
+    buttons.forEach((button, i) => {
+      const isActive = options[i].value === active
+      button.classList.toggle('seg__btn--active', isActive)
+      button.setAttribute('aria-pressed', String(isActive))
+    })
+  }
+  setActive(value)
+
+  group.append(...buttons)
+  return { el: group }
 }
 
-function label(text) {
-  const l = document.createElement('span')
-  l.className = 'panel__label'
-  l.textContent = text
-  return l
+function makeLabel(text) {
+  const span = document.createElement('span')
+  span.className = 'panel__label'
+  span.textContent = text
+  return span
 }
 
 function row(labelText, control) {
-  const r = document.createElement('div')
-  r.className = 'panel__row'
-  r.append(label(labelText), control)
-  return r
+  const rowEl = document.createElement('div')
+  rowEl.className = 'panel__row'
+  rowEl.append(makeLabel(labelText), control)
+  return rowEl
 }
 
 function divider() {
-  const d = document.createElement('div')
-  d.className = 'panel__divider'
-  return d
+  const line = document.createElement('div')
+  line.className = 'panel__divider'
+  return line
 }
 
 function makeStepper({ label, initial, min, max, onChange }) {
@@ -258,7 +257,7 @@ function makeStepper({ label, initial, min, max, onChange }) {
   const minus = document.createElement('button')
   minus.className = 'stepper__btn'
   minus.type = 'button'
-  minus.textContent = '−' // minus sign
+  minus.textContent = '−' // U+2212 minus sign, not a hyphen
   minus.setAttribute('aria-label', `Decrease ${label}`)
 
   const input = document.createElement('input')
@@ -280,7 +279,7 @@ function makeStepper({ label, initial, min, max, onChange }) {
   let curMax = max
   let disabled = false
 
-  const clamp = (v) => Math.max(curMin, Math.min(curMax, v))
+  const clamp = (n) => Math.max(curMin, Math.min(curMax, n))
   const refresh = () => {
     input.value = String(value)
     input.disabled = disabled
@@ -289,26 +288,26 @@ function makeStepper({ label, initial, min, max, onChange }) {
     wrap.setAttribute('aria-disabled', String(disabled))
   }
   // User-initiated change: clamp, reflect, and notify.
-  const apply = (v) => {
-    if (Number.isNaN(v)) {
+  const apply = (next) => {
+    if (Number.isNaN(next)) {
       refresh()
       return
     }
-    value = clamp(v)
+    value = clamp(next)
     refresh()
     onChange(value)
   }
   // External sync: reflect a value WITHOUT notifying (avoids rebuild loops).
-  const setValue = (v) => {
-    value = clamp(v)
+  const setValue = (next) => {
+    value = clamp(next)
     refresh()
   }
-  // Update the allowed range (e.g. when the selected shape changes) and re-clamp.
-  const setRange = (mn, mx) => {
-    curMin = mn
-    curMax = mx
-    input.min = String(mn)
-    input.max = String(mx)
+  // Update the allowed range (when the selected shape changes) and re-clamp.
+  const setRange = (newMin, newMax) => {
+    curMin = newMin
+    curMax = newMax
+    input.min = String(newMin)
+    input.max = String(newMax)
     value = clamp(value)
     refresh()
   }
@@ -337,6 +336,7 @@ function makeSwitch(initial, label, onChange) {
   labelEl.className = 'switch'
   const input = document.createElement('input')
   input.type = 'checkbox'
+  input.setAttribute('role', 'switch')
   input.checked = initial
   input.setAttribute('aria-label', label)
   const track = document.createElement('span')
@@ -357,18 +357,20 @@ function makeSwitch(initial, label, onChange) {
   }
 }
 
+// Counter that keeps each dropdown's menu id unique.
+let dropdownId = 0
+
 /**
- * A classic dropdown whose menu is plain DOM positioned within the page (not a
- * native OS popup), so it always renders inside the browser window.
+ * A select-only combobox whose menu is plain DOM positioned within the page
+ * (not a native OS popup), so it always renders inside the browser window.
+ * DOM focus stays on the field; aria-activedescendant names the active option.
  *   options : Array<{ value, label }>
  *   value   : initial selected value
  *   onChange(value)
  */
-let dropdownId = 0
-
 function makeDropdown({ options, value, label, onChange }) {
   dropdownId += 1
-  const menuId = `shape-dropdown-${dropdownId}`
+  const menuId = `dropdown-${dropdownId}`
   const root = document.createElement('div')
   root.className = 'dropdown'
 
@@ -394,25 +396,26 @@ function makeDropdown({ options, value, label, onChange }) {
   menu.setAttribute('aria-label', label)
 
   let current = value
-  const labelFor = (v) => {
-    const o = options.find((opt) => opt.value === v)
-    return o ? o.label : ''
+  const labelFor = (optionValue) => {
+    const option = options.find((opt) => opt.value === optionValue)
+    return option ? option.label : ''
   }
   fieldText.textContent = labelFor(current)
 
-  const optionEls = options.map((o) => {
+  const optionEls = options.map((option) => {
     const item = document.createElement('button')
     item.type = 'button'
-    item.id = `${menuId}-${o.value}`
+    item.tabIndex = -1
+    item.id = `${menuId}-${option.value}`
     item.className =
       'dropdown__option' +
-      (o.value === current ? ' dropdown__option--active' : '')
-    item.textContent = o.label
-    item.dataset.value = o.value
+      (option.value === current ? ' dropdown__option--active' : '')
+    item.textContent = option.label
+    item.dataset.value = option.value
     item.setAttribute('role', 'option')
-    item.setAttribute('aria-selected', String(o.value === current))
+    item.setAttribute('aria-selected', String(option.value === current))
     item.addEventListener('click', () => {
-      choose(o.value)
+      choose(option.value)
       close()
       field.focus()
     })
@@ -443,34 +446,51 @@ function makeDropdown({ options, value, label, onChange }) {
   const onOutside = (e) => {
     if (!root.contains(e.target)) close()
   }
+  // Listens on the document while the menu is open, not on the field alone:
+  // Safari does not focus a button on click, so after a mouse open a
+  // field-only listener would miss the keys. Arrow keys, Home and End select
+  // as they move, like a native select.
   const onKey = (e) => {
+    // The field's own handler already took this key press (for example the
+    // ArrowDown that opened the menu).
+    if (e.defaultPrevented) return
     if (e.key === 'Escape') {
       close()
       field.focus()
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    } else if (e.key === 'Tab') {
+      // Focus moves on by itself; only the menu needs closing.
+      close()
+    } else {
+      const index = options.findIndex((option) => option.value === current)
+      const last = options.length - 1
+      const targets = {
+        ArrowDown: Math.min(last, index + 1),
+        ArrowUp: Math.max(0, index - 1),
+        Home: 0,
+        End: last,
+      }
+      if (!Object.hasOwn(targets, e.key)) return
       e.preventDefault()
-      const i = options.findIndex((o) => o.value === current)
-      const next =
-        e.key === 'ArrowDown'
-          ? Math.min(options.length - 1, i + 1)
-          : Math.max(0, i - 1)
-      choose(options[next].value)
-      optionEls[next].focus()
+      const next = targets[e.key]
+      // Re-selecting the current option would reset the shape for no reason.
+      if (next !== index) choose(options[next].value)
     }
   }
-  const choose = (v) => {
-    current = v
-    fieldText.textContent = labelFor(v)
-    optionEls.forEach((elx) => {
-      const selected = elx.dataset.value === v
-      elx.classList.toggle('dropdown__option--active', selected)
-      elx.setAttribute('aria-selected', String(selected))
-      if (selected) field.setAttribute('aria-activedescendant', elx.id)
+  const choose = (optionValue) => {
+    current = optionValue
+    fieldText.textContent = labelFor(optionValue)
+    optionEls.forEach((item) => {
+      const selected = item.dataset.value === optionValue
+      item.classList.toggle('dropdown__option--active', selected)
+      item.setAttribute('aria-selected', String(selected))
+      if (selected) field.setAttribute('aria-activedescendant', item.id)
     })
-    onChange(v)
+    onChange(optionValue)
   }
 
   field.addEventListener('click', () => (open ? close() : openMenu()))
+  // On the closed field, ArrowDown/ArrowUp open the menu without changing the
+  // selection.
   field.addEventListener('keydown', (e) => {
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !open) {
       e.preventDefault()

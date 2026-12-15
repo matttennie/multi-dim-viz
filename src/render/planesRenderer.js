@@ -1,57 +1,15 @@
 /**
- * Planes mode renderer: draws shape faces as semi-transparent lit surfaces.
+ * Planes mode renderer: draws the shape's faces as translucent lit surfaces.
  *
- * CONTRACT (used by main.js):
- *   class PlanesRenderer {
- *     get object3D()            // a THREE.Object3D to add to the scene
- *     build(shape)              // shape = { vertices(base N-D), faces }
- *                               //   Fan-triangulate each face polygon
- *                               //   (v0,vk,vk+1) into a triangle list. Store
- *                               //   the flat triangle->vertexIndex map and
- *                               //   allocate a position buffer (3 verts per
- *                               //   triangle, non-indexed so per-face normals
- *                               //   are crisp).
- *     update(projected3D)       // projected3D : Array<[x,y,z]> aligned to
- *                               //   shape.vertices order. Write triangle vertex
- *                               //   positions, then recompute vertex normals
- *                               //   (geometry.computeVertexNormals()) so the
- *                               //   external light visibly plays across the
- *                               //   morphing surface. Flag attributes dirty.
- *   }
- *
- * Implementation notes:
- *   - Use THREE.Mesh + BufferGeometry (non-indexed). Material: a custom
- *     THREE.ShaderMaterial (vertexColors, transparent, side:DoubleSide,
- *     depthWrite:false, depthTest:false). Nothing in Planes mode writes depth,
- *     so the depth test would only cost memory bandwidth; depthWrite:false
- *     avoids ugly transparency sorting.
- *   - Why not MeshStandardMaterial: ~5000 blended, double-sided triangles make
- *     this mode GPU fill-rate bound, and MeshStandardMaterial runs three's
- *     general-purpose PBR shader on every pixel of every layer. The
- *     ShaderMaterial below evaluates the SAME lighting for this one material
- *     (three r185 meshphysical: Lambert ambient + Lambert/GGX direct with
- *     multiscatter for the scene's point and directional lights, metalness 0.1,
- *     roughness 0.45) and nothing else, split by how fast each term changes
- *     across a flat face:
- *       per vertex (linear colour): ambient, Lambert diffuse, the multiscatter
- *         compensation (needs three's dfgLUT texture, so no texture lookups are
- *         left per pixel), and all of the directional light's diffuse;
- *       per pixel: the point light's falloff and N.L, and the single-scatter
- *         GGX specular (Fresnel, visibility, the D lobe) of every light, then
- *         the sRGB encode.
- *     Interpolating the specular terms was tried and is visibly wrong in
- *     close-ups (the soft highlight glow flattens and fan-triangulation seams
- *     show), so they stay per pixel. The result matches MeshStandardMaterial
- *     to within 1/255 per channel. Lights are fed by three (lights:true), so
- *     main.js stays the single source of truth.
- *   - Faces are colored the SAME way edges are in Lines mode: each face takes
- *     the color of its dominant axis (axes 0/1/2 share a color, 3..7 distinct),
- *     applied as per-vertex colors with a white material base so the scene
- *     light still shades them.
- *   - The light(s) live in the scene (set up in main.js); this renderer only
- *     provides the lit mesh.
- *   - update() should reuse the same typed arrays between frames (only
- *     reallocate in build() when triangle count changes).
+ * - build(shape) fan-triangulates every face, (v0, vk, vk+1), into a
+ *   non-indexed triangle list so each triangle keeps its own normal. Each face
+ *   gets the color of its dominant axis, computed from the un-rotated vertices
+ *   so colors stay put while the shape turns.
+ * - update(projected3D) rewrites the triangle positions in place and recomputes
+ *   the normals, so the lights play across the surface as it morphs.
+ *   `projected3D` is indexed like shape.vertices.
+ * - object3D is the object to add to the scene. The lights live in the scene
+ *   (see main.js); this renderer supplies only the lit mesh.
  */
 import * as THREE from 'three'
 import { colorForAxis, dominantAxisOfFace } from './colors.js'
@@ -59,6 +17,33 @@ import { colorForAxis, dominantAxisOfFace } from './colors.js'
 const OPACITY = 0.25
 const METALNESS = 0.1
 const ROUGHNESS = 0.45
+
+// Lighting shader.
+//
+// The mesh uses a custom ShaderMaterial instead of MeshStandardMaterial. Planes
+// mode blends thousands of double-sided translucent triangles, so it is limited
+// by fill rate, and MeshStandardMaterial would run three's general PBR shader
+// for every pixel of every layer. This shader computes only the terms this one
+// material needs. They are the same ones as three's physical shading (Lambert
+// ambient and diffuse, GGX specular, multiscatter compensation, for the scene's
+// point and directional lights), and the output matches MeshStandardMaterial to
+// within 1/255 per channel. Three supplies the light uniforms (`lights: true`),
+// so main.js stays the single place where lights are defined.
+//
+// Each term is evaluated where it is cheapest without a visible change:
+//   - Per vertex, in linear color: ambient, Lambert diffuse, the multiscatter
+//     compensation, and all of the directional light's diffuse. These vary
+//     smoothly across a face. The compensation reads three's DFG lookup texture
+//     (`dfgLUT`), so evaluating it here leaves no texture lookups per pixel.
+//   - Per pixel: each point light's falloff and N.L, and the GGX specular
+//     (Fresnel, visibility and the D lobe) of every light, followed by the sRGB
+//     encode. Interpolating the specular terms across a triangle flattens the
+//     highlight and exposes the seams between the fan triangles of a face.
+//
+// The GLSL relies on three's `lights_pars_begin` and `bsdfs` chunks (the light
+// info helpers, F_Schlick, BRDF_Lambert) and on three filling the `dfgLUT`
+// uniform at draw time, as it does for MeshStandardMaterial. A three upgrade
+// that renames any of these needs matching changes here.
 
 // Shared GLSL: light uniforms, GGX terms, varyings.
 const COMMON_GLSL = /* glsl */ `
@@ -89,15 +74,15 @@ varying vec3 vNormal;
 uniform float roughness;
 `
 
-// Vertex stage: terms that stay smooth across a flat face, in linear colour:
-// ambient, Lambert diffuse and the multiscatter compensation (the latter needs
-// three's DFG lookup texture, so it stays here). Directional-light diffuse is
-// constant per face and summed here; point-light diffuse is passed per unit of
-// irradiance because falloff and N.L change sharply across a close-up face.
+// Vertex stage: the terms that stay smooth across a flat face, in linear color
+// (ambient, Lambert diffuse, multiscatter compensation). Directional-light
+// diffuse is constant over a face, so it is summed here. Point-light diffuse is
+// passed on per unit of irradiance, because falloff and N.L change sharply
+// across a face seen up close and are applied per pixel.
 const VERTEX_SHADER = /* glsl */ `
 ${COMMON_GLSL}
 uniform float metalness;
-uniform sampler2D dfgLUT; // filled by three (same LUT MeshStandardMaterial uses)
+uniform sampler2D dfgLUT; // set by three, the same table MeshStandardMaterial uses
 
 // Lambert + multiscatter compensation, per unit of irradiance.
 vec3 diffuseUnit( const in vec3 lightDir, const in vec3 N, const in vec3 V,
@@ -119,7 +104,7 @@ void main() {
   vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
   vec3 P = mvPosition.xyz;
   vec3 N = normalize( normalMatrix * normal );
-  if ( dot( N, P ) > 0.0 ) N = -N; // face the eye (double sided)
+  if ( dot( N, P ) > 0.0 ) N = -N; // flip back faces toward the eye (double sided)
   vec3 V = normalize( -P );
 
   vec3 albedo = color;
@@ -157,9 +142,9 @@ void main() {
 }
 `
 
-// Fragment stage: the single-scatter GGX specular (Fresnel, visibility and the
-// narrow D lobe) per pixel, plus the point-light irradiance. Summed in linear
-// space onto the interpolated base, then sRGB-encoded like three.
+// Fragment stage: the GGX specular and the point-light irradiance, per pixel.
+// They are added in linear space to the interpolated per-vertex base, then
+// sRGB-encoded as three does.
 const FRAGMENT_SHADER = /* glsl */ `
 ${COMMON_GLSL}
 uniform float opacity;
@@ -222,7 +207,7 @@ export class PlanesRenderer {
         {
           opacity: { value: OPACITY },
           roughness: { value: ROUGHNESS },
-          dfgLUT: { value: null }, // three fills this in each draw
+          dfgLUT: { value: null }, // three fills this in at draw time
           metalness: { value: METALNESS },
         },
       ]),
@@ -232,16 +217,24 @@ export class PlanesRenderer {
       vertexColors: true,
       transparent: true,
       side: THREE.DoubleSide,
+      // Translucent faces must not hide one another, so depth is not written.
+      // Nothing else in this mode writes depth either, so testing it would only
+      // cost memory bandwidth.
       depthWrite: false,
       depthTest: false,
     })
-    // ShaderMaterial defaults this to true; keep three's two-pass draw (back
-    // faces, then front faces) so the blend order matches the old material.
+    // ShaderMaterial draws double-sided transparent meshes in a single pass by
+    // default. Turning that off makes three draw the back faces first and the
+    // front faces second, which blends overlapping translucent triangles
+    // correctly.
     this._material.forceSinglePass = false
     this._mesh = new THREE.Mesh(this._geometry, this._material)
 
-    // Flat list of vertex indices, 3 per triangle (the triangle -> vertexIndex
-    // map produced by fan-triangulating the faces).
+    // Positions change every frame, so three's cached bounding sphere would be
+    // stale. The shape is always in view, so skip frustum culling.
+    this._mesh.frustumCulled = false
+
+    // Vertex index of every triangle corner, 3 per triangle, in draw order.
     this._triIndices = []
     this._positions = null // Float32Array, reused between frames
   }
@@ -254,11 +247,9 @@ export class PlanesRenderer {
     const faces = shape.faces || []
     const baseVerts = shape.vertices || []
 
-    // Fan-triangulate each face polygon: face [v0,v1,...,vk] -> triangles
-    // (v0,v1,v2),(v0,v2,v3),... Store the flat triangle->vertexIndex list, and
-    // build a parallel per-vertex color array: every triangle of a face gets
-    // that face's dominant-axis color (computed once from the base geometry, so
-    // colors stay stable while the shape spins).
+    // Fan-triangulate each face: [v0, v1, ..., vk] becomes (v0, v1, v2),
+    // (v0, v2, v3), ... Every corner of a face's triangles gets the face's
+    // dominant-axis color, kept in a parallel array.
     const triIndices = []
     const colorList = [] // r,g,b per emitted triangle vertex
     for (let f = 0; f < faces.length; f++) {
@@ -266,7 +257,6 @@ export class PlanesRenderer {
       const c = colorForAxis(dominantAxisOfFace(baseVerts, face))
       for (let i = 1; i < face.length - 1; i++) {
         triIndices.push(face[0], face[i], face[i + 1])
-        // three vertices for this triangle, all the same face color
         colorList.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b)
       }
     }
@@ -274,21 +264,20 @@ export class PlanesRenderer {
 
     const floatCount = triIndices.length * 3 // each index -> x,y,z
 
-    // Non-indexed geometry: each triangle has its own 3 vertices so recomputed
-    // normals stay crisp per face. Reallocate only when the triangle count
-    // (i.e. the float count) changes.
+    // The geometry is non-indexed: each triangle owns its three vertices, so
+    // computed normals are flat per triangle. Reallocate only when the
+    // triangle count changes.
     if (!this._positions || this._positions.length !== floatCount) {
       this._positions = new Float32Array(floatCount)
       this._geometry.setAttribute(
         'position',
         new THREE.BufferAttribute(this._positions, 3),
       )
-      // Drop any stale normals; computeVertexNormals() in update() will
-      // (re)create a correctly sized normal attribute.
+      // The old normals have the wrong size; update() recreates them.
       this._geometry.deleteAttribute('normal')
     }
 
-    // Colors are static for a given shape; (re)build the attribute each build().
+    // Colors depend only on the shape, so they are rebuilt here, not per frame.
     this._geometry.setAttribute(
       'color',
       new THREE.BufferAttribute(new Float32Array(colorList), 3),
@@ -309,8 +298,8 @@ export class PlanesRenderer {
     }
 
     this._geometry.attributes.position.needsUpdate = true
-    // Recompute per-frame so the external light visibly plays across the
-    // morphing surface (this also flags the normal attribute dirty).
+    // The surface changes shape every frame, so its normals are recomputed too
+    // (this also marks the normal attribute for upload).
     this._geometry.computeVertexNormals()
   }
 }

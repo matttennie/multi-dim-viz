@@ -1,1 +1,1 @@
-npx prettier --check . && npm test
+npm run format:check && npm test

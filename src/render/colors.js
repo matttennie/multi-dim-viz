@@ -1,18 +1,15 @@
 /**
- * Dimension -> color mapping for Lines mode.
+ * Maps dimensions to colors. Both render modes and the Math drawer share it,
+ * so a given axis looks the same everywhere.
  *
- * CONTRACT:
- *   colorForAxis(axisIndex) -> THREE.Color
- *     Maps an axis index (the dimension an edge runs most along) to a color.
- *     RULE: axes 0, 1, and 2 all share ONE base color. Axes 3..7 each get a
- *     distinct, vivid color. The palette should read clearly on a black
- *     background (avoid near-black hues).
+ * - colorForAxis(axis) returns a THREE.Color and axisHex(axis) the same color
+ *   as a hex string. Axes 0, 1 and 2 (the spatial axes) share one color; each
+ *   of axes 3 to 7 has its own.
+ * - dominantAxis(a, b) is the axis an edge runs along most.
+ * - dominantAxisOfFace(vertices, face) is the same idea for a polygon.
  *
- *   dominantAxis(vertexA, vertexB) -> number
- *     Given two N-D vertex coordinate arrays (an edge), returns the index of
- *     the axis with the largest absolute difference — i.e. the dimension the
- *     edge extends most along. Used to assign each edge its color from the
- *     UN-rotated base geometry (so colors stay stable while the shape spins).
+ * Renderers compute dominant axes from the un-rotated geometry, so colors stay
+ * put while the shape turns.
  */
 import * as THREE from 'three'
 
@@ -20,9 +17,8 @@ import * as THREE from 'three'
 // that reads crisply on pure black.
 const BASE_AXIS_COLOR = '#7fe7ff'
 
-// Distinct, vivid hues for the higher dimensions (axes 3..7). Each is chosen
-// to be clearly distinguishable from the others and from the base cyan, and to
-// stay bright against a black background.
+// One hue per higher axis (3 to 7), each distinct from the others and from the
+// base cyan, and bright enough to read against a black background.
 const HIGHER_AXIS_COLORS = {
   3: '#ff5d8f', // vivid pink / magenta
   4: '#54e36a', // vivid green
@@ -32,24 +28,22 @@ const HIGHER_AXIS_COLORS = {
 }
 
 /**
- * Returns the color for a given axis index. Axes 0,1,2 share the base color;
- * axes 3..7 each return their own distinct hue. A fresh THREE.Color is returned
- * on every call so callers can safely mutate it without affecting the palette.
+ * Returns the color for an axis index: the shared base color for axes 0 to 2
+ * (and anything outside 3 to 7), otherwise that axis's own hue. Each call
+ * returns a new THREE.Color, so callers can modify it freely.
  */
 export function colorForAxis(axisIndex) {
   return new THREE.Color(axisHex(axisIndex))
 }
 
-/** The palette entry for an axis as a hex string (used by the Math panel). */
+/** The palette entry for an axis, as a hex string. */
 export function axisHex(axisIndex) {
   return axisIndex >= 3 && axisIndex <= 7
     ? HIGHER_AXIS_COLORS[axisIndex]
     : BASE_AXIS_COLOR
 }
 
-/**
- * Returns the index of the axis along which the two vertices differ most.
- */
+/** Returns the index of the axis along which the two vertices differ most. */
 export function dominantAxis(vertexA, vertexB) {
   let best = 0
   let bestDiff = -Infinity
@@ -65,12 +59,10 @@ export function dominantAxis(vertexA, vertexB) {
 }
 
 /**
- * Returns the dominant axis of a face (used to color Planes mode the same way
- * edges are colored in Lines mode). The face's dominant axis is the dimension
- * with the largest coordinate spread (max − min) across the face's vertices —
- * the natural generalization of dominantAxis() from an edge (2 points) to a
- * polygon. Computed from the UN-rotated base geometry so face colors stay
- * stable while the shape spins.
+ * Returns the dominant axis of a face: the dimension with the largest spread
+ * (max - min) across the face's vertices. This extends dominantAxis() from an
+ * edge to a polygon, and lets Planes mode color faces the way Lines mode
+ * colors edges.
  *
  *   vertices    : number[][]  the base N-D vertices
  *   faceIndices : number[]    indices into `vertices` forming the face
@@ -89,10 +81,10 @@ export function dominantAxisOfFace(vertices, faceIndices) {
       if (x > max) max = x
     }
     const spread = max - min
-    // Use >= so that on a tie the HIGHER axis wins. An axis-aligned face (e.g. a
-    // hypercube square in plane (i,j)) has equal spread on both axes; biasing to
-    // the higher one makes each face show the highest dimension it spans, giving
-    // Planes mode the same color variety as Lines mode.
+    // On a tie the higher axis wins (>=). An axis-aligned face, such as a
+    // hypercube square in plane (i, j), spreads equally along both axes;
+    // preferring the higher one shows the highest dimension the face spans,
+    // which gives Planes mode the same color variety as Lines mode.
     if (spread >= bestSpread) {
       bestSpread = spread
       best = a

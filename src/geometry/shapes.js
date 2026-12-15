@@ -1,51 +1,23 @@
 /**
  * N-dimensional shape geometry.
  *
- * CONTRACT (do not change signatures — main.js depends on them):
+ * Exports:
+ *   buildShape(type, dim, sides) -> { vertices, edges, faces, dim }
+ *     vertices : number[][]  each a length-`dim` coordinate array
+ *     edges    : [number, number][]  index pairs into `vertices` (Lines mode)
+ *     faces    : number[][]  ordered vertex indices of each polygon (Planes mode)
+ *   SHAPES          shape metadata for the UI: value, label, usesSides, and the
+ *                   valid dim and sides ranges
+ *   shapeLimits(type)  the valid ranges for one shape
+ *   GEOMETRY_LIMITS    global dim and sides bounds, the surface tessellation, and
+ *                      the vertex and triangle budgets
+ *   countTriangles(faces)  triangles after fan-triangulating the faces
+ *   TORUS, MOBIUS      the curved shapes' dimensions
  *
- *   SHAPES : Array<{ value:string, label:string, usesSides:boolean }>
- *     Metadata for the dropdown. `usesSides` controls whether the Sides input
- *     is enabled for that shape.
- *
- *   buildShape(type, dim, sides) -> {
- *     vertices : number[][]   // each vertex is a length-`dim` array of coords
- *     edges    : [number,number][]   // index pairs into `vertices`
- *     faces    : number[][]   // each face = ordered list of vertex indices (polygon, length >= 3)
- *     dim      : number
- *   }
- *
- *   Requirements:
- *     - `dim` is an integer in [1, 8]; user-facing `sides` is a mathematical
- *       side count clamped per shape, with a global ceiling of 12. Surface
- *       tessellation is fixed internally so it is not confused with side count.
- *     - Vertices MUST be centered at the origin and normalized so the maximum
- *       distance of any vertex from the origin is ~1.0 (so every shape/dim fits
- *       the same view). Use a single uniform scale factor (don't distort).
- *     - `edges` are used by Lines mode; `faces` (2-faces / polygons) by Planes mode.
- *     - Keep totals bounded for performance: <= 5000 vertices and <= 20000
- *       triangles after fan-triangulation. For torus/sphere, choose
- *       tessellation so the count stays bounded as dim grows (do NOT take
- *       sides^dim samples).
- *     - Handle low dims gracefully (dim 1 = a segment, dim 2 = a polygon/face).
- *
- *   Shape semantics:
- *     - hypercube     : measure polytope (n-cube). Edges parallel to axes;
- *                       faces are the 2-faces (squares).
- *     - simplex       : regular n-simplex (n+1 vertices). Edges = all vertex
- *                       pairs; faces = all vertex triples (triangles).
- *     - crossPolytope : orthoplex (2n vertices at +/- unit on each axis).
- *                       Edges connect non-antipodal vertices; faces = triangles
- *                       from 3 distinct axes.
- *     - torus         : (generalized) torus surface. Built in 3D and lifted
- *                       into higher dims so the N-D rotation tumbles it
- *                       through the extra axes.
- *     - prism         : n-gon prism (`sides` = polygon sides), extruded through
- *                       the available dimensions.
- *     - sphere        : sphere surface (UV-sampled S²) built in 3D and, like
- *                       the torus, coiled into each higher axis so every
- *                       added dimension genuinely changes the embedding. It
- *                       is NOT an n-sphere — a sampled S^(n-1) blows the
- *                       vertex budget past dim 4.
+ * Every shape is centered at the origin and scaled uniformly so its farthest
+ * vertex is at distance 1, so all shapes fit the same view. Inputs are clamped
+ * into the shape's valid range, and a shape that exceeds the vertex or triangle
+ * budget throws instead of being built.
  */
 
 export const GEOMETRY_LIMITS = Object.freeze({
@@ -59,10 +31,22 @@ export const GEOMETRY_LIMITS = Object.freeze({
   maxTriangles: 20000,
 })
 
+// Sizes of the curved shapes, in the units used before the final
+// normalization. The Math drawer prints these same numbers in its equations.
+// Torus: major radius R (ring center to tube center) and tube radius r.
+export const TORUS = Object.freeze({ R: 0.6, r: 0.3 })
+// Möbius strip: center-line radius R and half the band's width.
+export const MOBIUS = Object.freeze({ R: 0.7, halfWidth: 0.32 })
+
 // Each shape carries its own valid parameter ranges. The UI steppers and the
-// buildShape() clamp both read these, so a shape can never be driven outside the
-// range where it's geometrically meaningful (e.g. a Möbius strip needs >= 3
-// dimensions for its half-twist; a prism's polygon needs >= 3 sides).
+// buildShape() clamp both read these, so a shape is never driven outside the
+// range where it is geometrically meaningful (a Möbius strip needs 3 dimensions
+// for its half-twist; a prism's polygon needs at least 3 sides).
+//
+// Only the prism uses `sides`. The fixed sidesMin/sidesMax of the torus (2),
+// sphere (2) and Möbius strip (1) are the values the disabled Sides control
+// displays, not tessellation parameters; their tessellation comes from
+// GEOMETRY_LIMITS.surfaceSegments.
 export const SHAPES = [
   {
     value: 'hypercube',
@@ -151,9 +135,10 @@ function zeros(dim) {
 }
 
 /**
- * Center vertices at the origin (subtract centroid) then scale ALL of them by a
- * single uniform factor so the largest distance from the origin is ~1.0.
- * Returns the final result object.
+ * Completes every builder: checks the vertex and triangle budget (throwing when
+ * it is exceeded), centers the vertices at the origin in place, scales them by
+ * one uniform factor so the farthest vertex is at distance 1, and returns the
+ * shape object.
  */
 function finalize(vertices, edges, faces, dim) {
   assertGeometryBudget(vertices, faces)
@@ -187,12 +172,14 @@ function finalize(vertices, edges, faces, dim) {
   return { vertices, edges, faces, dim }
 }
 
+/** Number of triangles a fan triangulation of `faces` produces. */
 export function countTriangles(faces) {
   let total = 0
   for (const face of faces) total += Math.max(0, face.length - 2)
   return total
 }
 
+/** Throws when a shape is too large to draw smoothly. */
 function assertGeometryBudget(vertices, faces) {
   const triangleCount = countTriangles(faces)
   if (
@@ -205,7 +192,7 @@ function assertGeometryBudget(vertices, faces) {
   }
 }
 
-/** A unit segment on axis 0 (used for dim === 1 across all shapes). */
+/** A unit segment on axis 0, the 1D form of every shape. */
 function segment(dim) {
   const a = zeros(dim)
   const b = zeros(dim)
@@ -215,9 +202,8 @@ function segment(dim) {
 }
 
 /**
- * A flat regular `sides`-gon ring in dims 0,1 (radius 1). Returns vertices plus
- * the ring edges and the single perimeter face. Used for dim === 2 of several
- * shapes.
+ * A flat regular `sides`-gon of radius 1 in axes 0 and 1, with its ring edges
+ * and its one perimeter face. It is the 2D form of the prism, torus and sphere.
  */
 function polygonRing(dim, sides) {
   const vertices = []
@@ -373,29 +359,23 @@ function buildCrossPolytope(dim) {
 function buildTorus(dim) {
   const segments = GEOMETRY_LIMITS.surfaceSegments
 
-  // dim 2: a flat circle ring (needs >= 3 points to read as a ring).
+  // dim 2: a flat ring of `segments` points.
   if (dim === 2) {
     const ring = polygonRing(dim, segments)
     return finalize(ring.vertices, ring.edges, ring.faces, dim)
   }
 
-  // dim >= 3: a torus SURFACE (2-manifold) built as a round donut in dims 0,1,2,
-  // then coiled into each higher dimension with its own winding harmonic. dim 3
-  // is the clean donut (no extra windings); every added dimension adds a finer
-  // coil, so the shape genuinely changes at EVERY dimension. Crucially it stays
-  // a light, low-overdraw shell — unlike a true n-torus (T^n), whose translucent
-  // 2-faces self-overlap so heavily they collapse the lit Planes mode.
-  //
-  // (A genuine n-torus would be a k=floor(dim/2)-fold product of circles; it
-  // renders fine as lines but is fragment-bound in transparent Planes mode, so
-  // we use this wound 2-torus embedding instead.)
-  // Surface tessellation is fixed so it is not confused with the mathematical
-  // side-count shown in the UI.
+  // dim >= 3: a donut surface in axes 0, 1, 2, coiled into each higher axis
+  // with its own winding harmonic. dim 3 is the plain donut; each added
+  // dimension adds a finer coil, so the shape changes at every dimension. This
+  // is a 2D surface, not a true n-torus (a product of floor(dim/2) circles):
+  // the true n-torus draws fine as lines, but its translucent faces overlap so
+  // heavily that Planes mode becomes too slow to render. The tessellation is
+  // fixed and independent of the Sides control.
   const nu = segments * 2 // around the main ring
   const nv = segments // around the tube
   const idx = (i, j) => i * nv + j
-  const R = 0.6
-  const r = 0.3
+  const { R, r } = TORUS
 
   const vertices = []
   for (let i = 0; i < nu; i++) {
@@ -407,8 +387,7 @@ function buildTorus(dim) {
       p[0] = tube * Math.cos(u)
       p[1] = tube * Math.sin(u)
       p[2] = r * Math.sin(v)
-      // Coil into each higher axis with an increasing-frequency winding so every
-      // added dimension visibly changes the embedding.
+      // Coil into each higher axis; the winding frequency rises with the axis.
       for (let d = 3; d < dim; d++) {
         const h = d - 2 // 1, 2, 3, ...
         const amp = 0.4 / Math.sqrt(h)
@@ -442,13 +421,14 @@ function buildTorus(dim) {
 // ---------------------------------------------------------------------------
 
 function buildPrism(dim, sides) {
-  // dim 2: just the regular polygon in the plane.
+  // dim 2: the regular polygon itself.
   if (dim === 2) {
     const ring = polygonRing(dim, sides)
     return finalize(ring.vertices, ring.edges, ring.faces, dim)
   }
 
-  // dim >= 3: (sides-gon ring in dims 0,1) x (hypercube corners in dims 2..dim-1).
+  // dim >= 3: the polygon in axes 0 and 1, copied to every corner of a
+  // hypercube spanning the remaining axes.
   const extDim = dim - 2
   const corners = 1 << extDim // 2^(dim-2)
   const idx = (c, k) => c * sides + k
@@ -518,11 +498,11 @@ function buildSphere(dim) {
     return finalize(ring.vertices, ring.edges, ring.faces, dim)
   }
 
-  // dim >= 3: UV sphere in dims 0,1,2, coiled into each higher axis with its
-  // own winding harmonic (same approach as the torus) so every added dimension
-  // genuinely changes the embedding instead of leaving the extra coordinates
-  // at 0. The sin(phi) factor fades each coil to zero at the poles so the
-  // surface stays continuous where all longitudes meet.
+  // dim >= 3: a UV-sampled 2-sphere in axes 0, 1, 2, coiled into each higher
+  // axis with its own winding harmonic, as for the torus. It is not a true
+  // n-sphere: sampling S^(n-1) would exceed the vertex budget beyond dim 4.
+  // The sin(phi) factor fades each coil to zero at the poles, so the surface
+  // stays continuous where all longitudes meet.
   const nLon = segments // longitude segments
   const nLat = segments // latitude divisions (poles + (nLat-1) interior rings)
 
@@ -532,8 +512,7 @@ function buildSphere(dim) {
   north[2] = 1
   vertices.push(north)
 
-  // Interior rings i = 1..nLat-1.
-  // ring index helper into the vertex array.
+  // Index of vertex j on interior ring i (rings i = 1..nLat-1, after the pole).
   const ringIdx = (i, j) => 1 + (i - 1) * nLon + (j % nLon)
   for (let i = 1; i <= nLat - 1; i++) {
     const phi = (Math.PI * i) / nLat // polar angle 0..PI
@@ -618,21 +597,12 @@ function buildSphere(dim) {
 function buildMobius(dim) {
   const segments = GEOMETRY_LIMITS.surfaceSegments
 
-  // A Möbius strip needs a third dimension to take its half-twist, so for
-  // dim 2 we fall back to a flat ring.
-  if (dim === 2) {
-    const ring = polygonRing(dim, segments)
-    return finalize(ring.vertices, ring.edges, ring.faces, dim)
-  }
-
-  // Built in dims 0,1,2 (higher dims left at 0 so it tumbles through them under
-  // N-D rotation). Like the torus, we floor the loop resolution so it always
-  // reads as a smooth band. Surface tessellation is fixed so it is not confused
-  // with the Möbius strip's mathematical one-sidedness.
+  // Built in axes 0, 1, 2. The strip needs the third dimension for its
+  // half-twist and is only offered in 3D (see SHAPES). The tessellation is
+  // fixed: 4x the surface segments around the loop and 6 across the width.
   const nu = segments * 4 // segments around the loop
   const nv = 6 // segments across the width (nv + 1 points)
-  const R = 0.7 // loop radius
-  const w = 0.32 // half-width of the band
+  const { R, halfWidth: w } = MOBIUS
 
   const widthPts = nv + 1
   const vid = (i, j) => i * widthPts + j
@@ -681,9 +651,14 @@ function buildMobius(dim) {
 // Public entry point
 // ---------------------------------------------------------------------------
 
+/**
+ * Builds the shape `type` (unknown types fall back to the hypercube) in `dim`
+ * dimensions. `sides` only affects the prism. Out-of-range or non-numeric
+ * inputs are clamped to the shape's limits.
+ */
 export function buildShape(type, dim, sides) {
-  // Clamp inputs to THIS shape's valid range (defensive — the UI already keeps
-  // them in range, but a shape must never receive degenerate parameters).
+  // Clamp inputs into this shape's valid range. The UI already keeps them
+  // there, so this only guards direct callers.
   const lim = shapeLimits(type)
 
   dim = Math.round(Number(dim))

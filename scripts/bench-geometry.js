@@ -1,3 +1,13 @@
+/**
+ * CPU benchmark for the per-frame geometry work (rotate, then project) of every
+ * shape at its maximum dimension and sides. It prints one JSON row per shape
+ * and a final line naming the slowest.
+ *
+ *   npm run bench
+ *   node scripts/bench-geometry.js [frames]   (frames per shape, default 240)
+ *
+ * It measures only the math in src/math/ndmath.js, not rendering.
+ */
 import { performance } from 'node:perf_hooks'
 
 import {
@@ -9,6 +19,7 @@ import {
 import {
   advanceRotations,
   makeAutoRotations,
+  PROJECT_DISTANCE,
   projectTo3D,
   rotatePoints,
 } from '../src/math/ndmath.js'
@@ -26,7 +37,7 @@ for (const shapeMeta of SHAPES) {
   for (let frame = 0; frame < frames; frame++) {
     advanceRotations(rotations, 1 / 60)
     const rotated = rotatePoints(shape.vertices, rotations)
-    projectTo3D(rotated, projection, 3)
+    projectTo3D(rotated, projection, PROJECT_DISTANCE)
   }
 
   const elapsedMs = performance.now() - start

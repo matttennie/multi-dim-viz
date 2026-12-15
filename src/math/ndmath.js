@@ -1,74 +1,59 @@
 /**
- * N-dimensional rotation and projection math.
+ * Rotation and projection for N-dimensional points.
  *
- * CONTRACT (do not change signatures — main.js depends on them):
+ * Points are plain arrays of coordinates. Nothing here mutates its input.
  *
- *   makeAutoRotations(dim) -> Array<{ i:number, j:number, angle:number, speed:number }>
- *     Returns the coordinate-plane rotations that drive the Shape Change
- *     morph: the depth-like planes (2,3),(3,4),...,(dim-2,dim-1). Planes
- *     touching the screen-facing x/y axes are never emitted — rotating x or y
- *     through a hidden axis projects as a turntable turn (apparent spin), and
- *     visible spin belongs to the rigid 3D rotation in main.js. `angle` is the
- *     current angle (start at 0), `speed` in radians/second; speeds are
- *     mutually incommensurate so the morph does not visibly repeat. For
- *     dim <= 3 returns [] — there is nothing hidden to morph.
- *
- *   advanceRotations(rotations, dtSeconds) -> void
- *     Mutates each rotation's `angle += speed * dtSeconds`. (main.js advances
- *     angles itself so it can gate them on the Shape Change toggle; this
- *     helper is used by scripts/bench-geometry.js.)
- *
- *   rotatePoints(vertices, rotations) -> number[][]
- *     Returns NEW vertex array (same dim) with every rotation applied in order.
- *     A rotation in plane (i,j) by angle a maps:
- *        x_i' =  x_i*cos(a) - x_j*sin(a)
- *        x_j' =  x_i*sin(a) + x_j*cos(a)
- *     Must not mutate the input. Skip rotations whose i or j >= vertex length.
- *
- *   projectTo3D(vertices, mode, distance) -> Array<[number,number,number]>
- *     Collapses each N-D vertex down to exactly 3 components.
- *       mode 'orthographic' : keep the first 3 coordinates (drop the rest).
- *       mode 'perspective'  : collapse one axis at a time from the highest index
- *         down to index 3. For each axis k being dropped, scale the remaining
- *         (still-present) coordinates by  f = distance / (distance - x_k),
- *         clamped to avoid division blow-ups / sign flips (keep denominator
- *         strictly positive, e.g. clamp x_k to < distance * 0.95). After
- *         collapsing to 3 (or fewer) coords, pad missing coords with 0 so the
- *         result is always [x, y, z].
- *     For dim <= 3 just pad with zeros (no perspective division needed).
+ * - makeAutoRotations(dim) returns the rotations that drive Shape Change: the
+ *   depth planes (2,3), (3,4), ..., (dim-2, dim-1). A plane that touches the
+ *   screen's x or y axis is never returned, because turning x or y through a
+ *   hidden axis reads as an ordinary spin, which belongs to the rigid 3D
+ *   rotation in main.js. For dim <= 3 nothing is hidden, so it returns [].
+ *   Each rotation is { i, j, angle, speed } with `angle` in radians (starting
+ *   at 0) and `speed` in radians per second.
+ * - advanceRotations(rotations, dtSeconds) adds speed * dt to each angle. It is
+ *   used by scripts/bench-geometry.js; main.js advances the angles itself so it
+ *   can pause them with the Shape Change toggle.
+ * - rotatePoints(vertices, rotations) returns new points with each rotation
+ *   applied in order. A rotation in plane (i, j) by angle a maps
+ *     x_i' = x_i cos(a) - x_j sin(a)
+ *     x_j' = x_i sin(a) + x_j cos(a)
+ *   and is skipped for points that lack axis i or j.
+ * - projectTo3D(vertices, mode, distance) reduces each point to [x, y, z].
+ *   Orthographic mode drops every coordinate after the third. Perspective mode
+ *   collapses one axis at a time, from the highest down to the fourth. For
+ *   axis k it scales the remaining coordinates by
+ *   f = distance / (distance - x_k), with x_k capped at 95% of the distance so
+ *   the denominator stays positive.
+ *   Points with fewer than three coordinates are padded with zeros.
  */
 
-// Base angular rate for the morph planes (rad/s) and a table of irrational-ish
-// multipliers. Mixing √2, √3, √5 and π based factors keeps every pairwise
-// ratio irrational, so the combined morph never visibly repeats. With
-// BASE_SPEED = 0.235 every resulting speed lands in a gentle
-// ~0.075 .. ~0.235 rad/s range.
-// Viewing distance used per N-D perspective collapse (see projectTo3D).
+// Camera distance used for each perspective collapse in projectTo3D.
 export const PROJECT_DISTANCE = 3
 
+// Base angular rate of the morph planes, in radians per second.
 const BASE_SPEED = 0.235
+
+// One factor per depth plane, (2,3) through (6,7), in plane order. The factors
+// are irrational-looking and unrelated to one another (built from sqrt(2),
+// sqrt(3), sqrt(5) and pi), so no two planes share a rational speed ratio and
+// the combined morph does not visibly repeat. They give speeds from about
+// 0.097 to 0.185 rad/s.
 const SPEED_FACTORS = [
-  1.0, //       0.235 rad/s  — familiar primary spin
-  0.86603, //  0.204 rad/s  — √3 / 2
-  0.7854, //  0.185 rad/s  — π / 4
-  0.70711, //  0.166 rad/s  — 1 / √2
-  0.61803, //  0.145 rad/s  — (√5 − 1) / 2  (1/φ)
-  0.5236, //  0.123 rad/s  — π / 6
-  0.41421, //  0.097 rad/s  — √2 − 1
-  0.31831, //  0.075 rad/s  — 1 / π
+  0.7854, //  pi / 4
+  0.70711, // 1 / sqrt(2)
+  0.61803, // (sqrt(5) - 1) / 2
+  0.5236, //  pi / 6
+  0.41421, // sqrt(2) - 1
 ]
 
 export function makeAutoRotations(dim) {
-  // Consecutive depth-plane chain: (2,3),(3,4),...,(dim-2,dim-1). This covers
-  // every hidden axis, always includes the classic (2,3) z↔w "inside-out"
-  // plane at dim >= 4, and naturally yields [] for dim <= 3.
   const rotations = []
   for (let i = 2; i + 1 < dim; i++) {
     rotations.push({
       i,
       j: i + 1,
       angle: 0,
-      speed: BASE_SPEED * SPEED_FACTORS[i % SPEED_FACTORS.length],
+      speed: BASE_SPEED * SPEED_FACTORS[(i - 2) % SPEED_FACTORS.length],
     })
   }
   return rotations
@@ -83,7 +68,7 @@ export function advanceRotations(rotations, dtSeconds) {
 export function rotatePoints(vertices, rotations) {
   const n = rotations.length
 
-  // Precompute sin/cos for each rotation once (not per vertex).
+  // Compute sin/cos once per rotation rather than once per vertex.
   const cos = new Array(n)
   const sin = new Array(n)
   const ii = new Array(n)
@@ -100,7 +85,7 @@ export function rotatePoints(vertices, rotations) {
   for (let v = 0; v < vertices.length; v++) {
     const src = vertices[v]
     const len = src.length
-    // Copy the row so the input is never mutated.
+    // Work on a copy so the input is never mutated.
     const p = src.slice()
     for (let k = 0; k < n; k++) {
       const i = ii[k]
@@ -127,25 +112,23 @@ export function projectTo3D(vertices, mode, distance) {
     const len = src.length
 
     if (mode === 'perspective' && len > 3) {
-      // Work on a copy of the present coordinates.
       const coords = src.slice()
       const limit = distance * 0.95
-      // Collapse one axis at a time from the highest index down to 3.
+      // Collapse one axis at a time, from the highest index down to 3.
       for (let k = len - 1; k >= 3; k--) {
-        let xk = coords[k]
-        // Clamp so the denominator stays strictly positive (no blow-ups /
-        // sign flips). distance ~3, vertices are ~unit radius.
-        if (xk > limit) xk = limit
+        // Capping x_k keeps the denominator positive, so a point near or past
+        // the viewing distance cannot blow up or flip sign.
+        const xk = Math.min(coords[k], limit)
         const f = distance / (distance - xk)
-        // Scale the still-present coordinates (indices 0..k-1).
+        // Scale the axes that are still present; axis k is dropped.
         for (let m = 0; m < k; m++) {
           coords[m] *= f
         }
-        // coords[k] is now dropped (loop moves on to the next axis).
       }
       out[v] = [coords[0], coords[1], coords[2]]
     } else {
-      // Orthographic, or dim <= 3: keep the first 3 coords, pad with 0.
+      // Orthographic mode, or a point with at most three coordinates: keep the
+      // first three and pad with zeros.
       out[v] = [
         len > 0 ? src[0] : 0,
         len > 1 ? src[1] : 0,

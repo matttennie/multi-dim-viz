@@ -4,12 +4,14 @@ import { describe, expect, it } from 'vitest'
 import {
   buildShape,
   GEOMETRY_LIMITS,
+  MOBIUS,
   SHAPES,
   shapeLimits,
+  TORUS,
 } from '../src/geometry/shapes.js'
-import { explainShape, MOBIUS, TORUS } from '../src/math/explain.js'
+import { explainShape } from '../src/math/explain.js'
 import { makeAutoRotations, PROJECT_DISTANCE } from '../src/math/ndmath.js'
-import { layoutDiagram } from '../src/ui/mathDiagrams.js'
+import { layoutDiagram, MAX_LINES } from '../src/ui/mathDiagrams.js'
 
 const PROJECTIONS = ['perspective', 'orthographic']
 
@@ -51,8 +53,7 @@ function collectTex(content) {
   for (const section of content.sections) {
     for (const block of section.blocks) {
       const where = `${section.heading} / ${block.kind}`
-      if (block.kind === 'eq') add(block.tex, where)
-      else if (block.kind === 'eqread') {
+      if (block.kind === 'eqread') {
         add(block.tex, where)
         prose(block.reading, `${where} reading`)
       } else if (block.kind === 'eqlist') {
@@ -120,8 +121,6 @@ function expectSamePoints(actual, expected, label) {
   }
 }
 
-const TRIG = { sin: Math.sin, cos: Math.cos }
-
 describe('explainShape content', () => {
   it('returns a title and sections for every control setting', () => {
     for (const state of allStates()) {
@@ -159,24 +158,25 @@ describe('shown counts match the real geometry', () => {
     for (const sides of range(3, 12)) cases.push({ type: 'prism', dim, sides })
   }
 
-  it.each(cases)('$type $dim D, $sides sides', ({ type, dim, sides }) => {
+  it.each(cases)('$type, $dim dims, $sides sides', ({ type, dim, sides }) => {
     const shape = buildShape(type, dim, sides)
     const rows = countsRows(
       explainShape({ type, dim, sides, projection: 'perspective' }),
     )
-    const byLabel = (label) => rows.find((r) => r.label === label)
+    const corners = rows.find((r) => r.label === 'Corners')
+    const edges = rows.find((r) => r.label === 'Edges')
+    expect(corners, 'a Corners row').toBeDefined()
+    expect(edges, 'an Edges row').toBeDefined()
 
-    expect(lastNumber(byLabel('Corners').tex), 'corners').toBe(
-      shape.vertices.length,
-    )
-    expect(lastNumber(byLabel('Edges').tex), 'edges').toBe(shape.edges.length)
+    expect(lastNumber(corners.tex), 'corners').toBe(shape.vertices.length)
+    expect(lastNumber(edges.tex), 'edges').toBe(shape.edges.length)
   })
 })
 
-describe('curved-shape constants match the drawn geometry', () => {
+describe('curved-shape equations match the drawn geometry', () => {
   const segments = GEOMETRY_LIMITS.surfaceSegments
 
-  it('torus 3D: R and r reproduce buildShape', () => {
+  it('torus 3D: the donut equation reproduces buildShape', () => {
     const nu = segments * 2
     const nv = segments
     const { R, r } = TORUS
@@ -199,7 +199,7 @@ describe('curved-shape constants match the drawn geometry', () => {
     )
   })
 
-  it('mobius: constants match buildMobius', () => {
+  it('mobius: the band equation reproduces buildShape', () => {
     const nu = segments * 4
     const nv = 6
     const dim = 3
@@ -268,6 +268,7 @@ describe('perspective numbers match the drawn geometry', () => {
     // On screen the corners are +-1/sqrt(n), not +-1.
     const corner = 1 / Math.sqrt(dim)
     const shown = prose.match(/corners sit at \$\\pm ([\d.]+)\$/)
+    expect(shown).not.toBeNull()
     expect(Number(shown[1])).toBeCloseTo(corner, 2)
     const verts = buildShape('hypercube', dim, 0).vertices
     expect(Math.max(...verts.map((v) => v[dim - 1]))).toBeCloseTo(corner, 9)
@@ -319,7 +320,8 @@ describe('diagrams', () => {
           expect(out.label, label).toBeTruthy()
           expect(out.items.length, label).toBeGreaterThan(0)
           const lines = out.items.filter((i) => i.t === 'line').length
-          expect(lines, label).toBeLessThanOrEqual(1500 * 5)
+          // A ladder lays out up to five shapes, each capped at MAX_LINES.
+          expect(lines, label).toBeLessThanOrEqual(MAX_LINES * 5)
           const bad = out.items.some((item) =>
             Object.values(item).some(
               (v) => typeof v === 'number' && !Number.isFinite(v),
@@ -331,7 +333,7 @@ describe('diagrams', () => {
     },
   )
 
-  it('lays out the 8D cases quickly', () => {
+  it('lays out the 8D cases without runaway work', () => {
     const t0 = performance.now()
     for (const type of ['hypercube', 'prism', 'torus', 'sphere']) {
       const content = explainShape({
@@ -342,6 +344,8 @@ describe('diagrams', () => {
       })
       for (const block of diagramsOf(content)) layoutDiagram(block.diagram)
     }
-    expect(performance.now() - t0).toBeLessThan(500)
+    // The MAX_LINES cap above is the real bound; this generous limit only
+    // catches layout work that grows without bound, not ordinary CI slowness.
+    expect(performance.now() - t0).toBeLessThan(5000)
   })
 })

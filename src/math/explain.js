@@ -8,9 +8,7 @@
  *   }
  *
  *   Block =
- *     { kind:'h',      text }              // small sub-heading
  *     { kind:'p',      text }              // prose; $...$ inline TeX, **bold**, *italic*
- *     { kind:'eq',     tex }               // a display equation
  *     { kind:'eqread', tex, reading, stack? }  // equation + its plain-English reading
  *     { kind:'eqlist', items:[tex] }       // a short stack of equations, no readings
  *     { kind:'diagram', diagram, caption } // a small picture; `diagram` is a spec
@@ -20,45 +18,49 @@
  *     { kind:'seq',    label, items:[{ dim, value }], current }
  *     { kind:'glossary', items:[{ tex, text }] }
  *
- * Pure data (no DOM, no KaTeX) so it can be tested against the real geometry.
- * Numbers that appear in the prose (counts, perspective sizes) are computed
- * from buildShape() and the real constants, so they match what is drawn.
+ * The result is plain data (no DOM, no KaTeX), so tests can check it against
+ * the real geometry. Numbers in the prose (counts, perspective sizes) are
+ * computed from buildShape() and the shared curved-shape constants, so they
+ * match what is drawn.
  * The equations are the canonical math ones (a hypercube corner is +-1); the
- * app shrinks every shape so its farthest point is 1 from the centre, and the
+ * app shrinks every shape so its farthest point is 1 from the center, and the
  * "Reading the picture" section says so and uses the on-screen values.
  */
-import { buildShape, shapeLimits } from '../geometry/shapes.js'
+import { buildShape, MOBIUS, shapeLimits, TORUS } from '../geometry/shapes.js'
 import { axisHex } from '../render/colors.js'
 import { HIDDEN_DEPTH_PULSE } from './motion.js'
 import { makeAutoRotations, PROJECT_DISTANCE } from './ndmath.js'
 
-export const TORUS = Object.freeze({ R: 0.6, r: 0.3 })
-export const MOBIUS = Object.freeze({ R: 0.7, halfWidth: 0.32 })
-
+/**
+ * The Math drawer content for one shape: a title, a subtitle, and the sections
+ * described above. Unknown shape types are explained as a hypercube.
+ */
 export function explainShape({ type, dim, sides, projection }) {
   const n = dim
   const build = BUILDERS[type] || hypercube
-  const s = shapeLimits(type).usesSides ? sides : shapeLimits(type).sidesMin
-  const shape = build(n, s)
+  const limits = shapeLimits(type)
+  const s = limits.usesSides ? sides : limits.sidesMin
+  const content = build(n, s)
   const spec = { type: BUILDERS[type] ? type : 'hypercube', sides: s }
+  // The Möbius strip exists only in 3D, so it has no hidden-axis turning.
   const turns = n >= 4 && spec.type !== 'mobius'
-  const symbols = [...shape.symbols]
+  const symbols = [...content.symbols]
   if (n >= 4 && projection !== 'orthographic') symbols.push('size')
   if (turns) symbols.push('trig')
   const sections = [
-    { heading: `Climbing to ${n}D`, blocks: shape.climb },
-    { heading: 'The shape as an equation', blocks: shape.rule },
-    readingSection(n, spec, projection, shape.name),
+    { heading: `Climbing to ${n}D`, blocks: content.climb },
+    { heading: 'The shape as an equation', blocks: content.rule },
+    readingSection(n, spec, projection),
   ]
   if (turns) sections.push(turningSection(n, spec))
   sections.push(
-    { heading: shape.patternHeading, blocks: shape.pattern },
+    { heading: content.patternHeading, blocks: content.pattern },
     {
       heading: 'Symbols',
       blocks: [glossary([...new Set(symbols)])],
     },
   )
-  return { title: shape.title, subtitle: shape.subtitle, sections }
+  return { title: content.title, subtitle: content.subtitle, sections }
 }
 
 // ---------------------------------------------------------------------------
@@ -70,14 +72,17 @@ function x(k) {
   return k >= 4 ? `\\textcolor{${axisHex(k - 1)}}{x_{${k}}}` : `x_{${k}}`
 }
 
+/** The TeX names of the first n axes: x_1, ..., x_n. */
 function axes(n) {
   return Array.from({ length: n }, (_, i) => x(i + 1))
 }
 
+/** TeX for a point's address in n dimensions: (x_1, ..., x_n). */
 function point(n) {
   return `(${axes(n).join(', ')})`
 }
 
+/** The integers lo..hi inclusive (empty when hi < lo). */
 function range(lo, hi) {
   return Array.from({ length: Math.max(0, hi - lo + 1) }, (_, i) => lo + i)
 }
@@ -95,10 +100,12 @@ function num(v) {
   return (r < 0 ? '−' : '') + Math.abs(r)
 }
 
+/** A diagram label for the coordinate pair (a, b). */
 function pair(a, b) {
   return `(${num(a)}, ${num(b)})`
 }
 
+/** The binomial coefficient "n choose k". */
 function binom(n, k) {
   if (k < 0 || k > n) return 0
   let r = 1
@@ -106,7 +113,8 @@ function binom(n, k) {
   return Math.round(r)
 }
 
-const ORDINAL_NAMES = {
+/** Polygon names by side count. */
+const POLYGON_NAMES = {
   3: 'triangle',
   4: 'square',
   5: 'pentagon',
@@ -119,6 +127,7 @@ const ORDINAL_NAMES = {
   12: 'dodecagon',
 }
 
+/** A `seq` block: the value at each dimension from fromDim to toDim. */
 function sequence(label, fromDim, toDim, current, valueAt) {
   const items = range(fromDim, toDim).map((d) => ({
     dim: d,
@@ -127,14 +136,18 @@ function sequence(label, fromDim, toDim, current, valueAt) {
   return { kind: 'seq', label, items, current }
 }
 
+/** A prose block. */
 const p = (text) => ({ kind: 'p', text })
+/** A smaller aside block. */
 const note = (text) => ({ kind: 'note', text })
+/** An equation block with its plain-English reading; `stack` puts the reading below. */
 const eqread = (tex, reading, stack = false) => ({
   kind: 'eqread',
   tex,
   reading,
   stack,
 })
+/** A picture block; `spec` is laid out by src/ui/mathDiagrams.js. */
 const diagram = (spec, caption) => ({ kind: 'diagram', diagram: spec, caption })
 
 // ---------------------------------------------------------------------------
@@ -189,13 +202,20 @@ function addressBlocks(n, fromDim = Math.max(1, n - 2)) {
   return blocks
 }
 
-/** The standard "climb" section body: move, ladder, then the address. */
-function climbBlocks(n, ladder, move, between = [], lead, lo = 1) {
+/**
+ * The standard "climb" section body: the move, the ladder, then the address.
+ * Options:
+ *   move    the sentence completing "Every step up uses the same move: ..."
+ *   between blocks placed between the ladder and the address
+ *   lead    replaces the opening sentence built from `move`
+ *   minDim  the lowest dimension the address list may start at
+ */
+function climbBlocks(n, ladder, { move, between = [], lead, minDim = 1 } = {}) {
   return [
     p(lead ?? `Every step up uses the same move: **${move}**`),
     ladder,
     ...between,
-    ...addressBlocks(n, Math.max(1, lo, n - 2)),
+    ...addressBlocks(n, Math.max(1, minDim, n - 2)),
   ]
 }
 
@@ -203,7 +223,7 @@ function climbBlocks(n, ladder, move, between = [], lead, lo = 1) {
 // Section 3: reading the picture
 // ---------------------------------------------------------------------------
 
-function readingSection(n, spec, projection, name) {
+function readingSection(n, spec, projection) {
   const heading = 'Reading the picture'
   const d = PROJECT_DISTANCE
   if (n <= 3) {
@@ -251,7 +271,7 @@ function readingSection(n, spec, projection, name) {
     return { heading, blocks }
   }
 
-  // Perspective: real numbers from the real, normalised geometry.
+  // Perspective: real numbers from the normalized geometry.
   const verts = buildShape(spec.type, n, spec.sides).vertices
   const hi = Math.max(...verts.map((v) => v[n - 1]))
   const lo = Math.min(...verts.map((v) => v[n - 1]))
@@ -283,8 +303,8 @@ function readingSection(n, spec, projection, name) {
   }
   const shrink =
     spec.type === 'hypercube'
-      ? `First, a plain fact about the app: it shrinks every shape so its farthest corner is 1 from the centre. So this hypercube's corners sit at $\\pm ${hiR.text}$ on screen, not $\\pm 1$.`
-      : `First, a plain fact about the app: it shrinks every shape so its farthest point is 1 from the centre. So here $${xn}$ only runs from $-${loR.text}$ to $${hiR.text}$, not through the numbers in the equation above.`
+      ? `First, a plain fact about the app: it shrinks every shape so its farthest corner is 1 from the center. So this hypercube's corners sit at $\\pm ${hiR.text}$ on screen, not $\\pm 1$.`
+      : `First, a plain fact about the app: it shrinks every shape so its farthest point is 1 from the center. So here $${xn}$ only runs from $-${loR.text}$ to $${hiR.text}$, not through the numbers in the equation above.`
   blocks.push(
     p(shrink),
     p('Now the real numbers:'),
@@ -319,11 +339,13 @@ function turningSection(n, spec) {
   const planes = makeAutoRotations(n).map(
     (r) => `(${x(r.i + 1)}, ${x(r.j + 1)})`,
   )
+  const lamp =
+    'Spin a cube in front of a lamp and its shadow stretches and swaps faces, even though the cube never changes.'
   const blocks = [
     p(
       n === 4
-        ? 'Spin a cube in front of a lamp and its shadow stretches and swaps faces, even though the cube never changes. Shape Change turns the shape in the plane of depth and the 4th number:'
-        : `Spin a cube in front of a lamp and its shadow stretches and swaps faces, even though the cube never changes. Shape Change turns the shape in a chain of planes, $${planes.join(',\\ ')}$, and each one works the same way. Here is the first:`,
+        ? `${lamp} Shape Change turns the shape in the plane of depth and the 4th number:`
+        : `${lamp} Shape Change turns the shape in a chain of planes, $${planes.join(',\\ ')}$, and each one works the same way. Here is the first:`,
     ),
     eqread(
       `\\begin{aligned} x_3' &= x_3\\cos\\theta - ${x(4)}\\sin\\theta \\\\ ${x(4)}' &= x_3\\sin\\theta + ${x(4)}\\cos\\theta \\end{aligned}`,
@@ -478,7 +500,7 @@ function hypercube(n, sides) {
             [3, 0],
           ],
           highlight: [[0, 1]],
-          alt: 'A square with each corner labelled by its two numbers, each plus or minus 1. The bottom edge is highlighted: only the first number changes.',
+          alt: 'A square with each corner labeled by its two numbers, each plus or minus 1. The bottom edge is highlighted: only the first number changes.',
         },
         'highlighted edge: only the 1st number changes (−1 → +1)',
       ),
@@ -554,12 +576,11 @@ function hypercube(n, sides) {
 
   return {
     title: `${n}D Hypercube`,
-    name: 'hypercube',
     subtitle: alias[n]
       ? `also called ${alias[n]}`
       : `also called the ${n}-cube`,
     symbols: ['pm', 'abs', 'pow'],
-    climb: climbBlocks(n, ladder, COPY_MOVE),
+    climb: climbBlocks(n, ladder, { move: COPY_MOVE }),
     rule,
     patternHeading: 'The pattern keeps going',
     pattern,
@@ -629,7 +650,7 @@ function simplex(n, sides) {
           [1, 2],
           [2, 0],
         ],
-        alt: 'A triangle with corners labelled (1, 0), (0, 1) and about (-0.37, -0.37). Every pair of corners is the same distance apart.',
+        alt: 'A triangle with corners labeled (1, 0), (0, 1) and about (-0.37, -0.37). Every pair of corners is the same distance apart.',
       },
       'three corners, every pair √2 apart: an equilateral triangle',
     ),
@@ -661,16 +682,13 @@ function simplex(n, sides) {
   ]
   return {
     title: `${n}D Simplex`,
-    name: 'simplex',
     subtitle: alias[n]
       ? `also called ${alias[n]}`
       : `also called the ${n}-simplex`,
     symbols: ['sqrt', 'binom'],
-    climb: climbBlocks(
-      n,
-      ladder,
-      'add ONE new corner off in the new direction, and join it to every old corner.',
-    ),
+    climb: climbBlocks(n, ladder, {
+      move: 'add ONE new corner off in the new direction, and join it to every old corner.',
+    }),
     rule,
     patternHeading: 'The pattern keeps going',
     pattern,
@@ -726,20 +744,20 @@ function crossPolytope(n, sides) {
           [2, 3],
           [3, 0],
         ],
-        alt: 'A diamond with tips labelled (+1, 0), (0, +1), (-1, 0) and (0, -1).',
+        alt: 'A diamond with tips labeled (+1, 0), (0, +1), (-1, 0) and (0, -1).',
       },
-      'a tip on each side of the centre, on each axis',
+      'a tip on each side of the center, on each axis',
     ),
     p(
       'The solid shape is every point whose steps along the axes add up to at most 1:',
     ),
     eqread(
       `${absSum} \\le 1`,
-      'within 1 of the centre, if you can only walk along the axes',
+      'within 1 of the center, if you can only walk along the axes',
       true,
     ),
     note(
-      'Compare the three ways of being "within 1 of the centre". Hypercube: $|x_k| \\le 1$ on each axis separately. Sphere: $x_1^2 + \\dots + x_n^2 = 1$, straight-line distance. Cross: $|x_1| + \\dots + |x_n| \\le 1$, walking along the axes.',
+      'Compare the three ways of being "within 1 of the center". Hypercube: $|x_k| \\le 1$ on each axis separately. Sphere: $x_1^2 + \\dots + x_n^2 = 1$, straight-line distance. Cross: $|x_1| + \\dots + |x_n| \\le 1$, walking along the axes.',
     ),
   ]
   const edgeRow =
@@ -770,16 +788,13 @@ function crossPolytope(n, sides) {
   ]
   return {
     title: `${n}D Cross-Polytope`,
-    name: 'cross-polytope',
     subtitle: alias[n]
       ? `also called ${alias[n]}`
       : `also called the ${n}-orthoplex`,
     symbols: ['pm', 'abs', 'sq'],
-    climb: climbBlocks(
-      n,
-      ladder,
-      'add a new PAIR of tips on the new axis, one at +1 and one at \u22121, and join each tip to every old corner (not to each other).',
-    ),
+    climb: climbBlocks(n, ladder, {
+      move: 'add a new PAIR of tips on the new axis, one at +1 and one at \u22121, and join each tip to every old corner (not to each other).',
+    }),
     rule,
     patternHeading: 'The pattern keeps going',
     pattern,
@@ -787,7 +802,7 @@ function crossPolytope(n, sides) {
 }
 
 function prism(n, s) {
-  const poly = ORDINAL_NAMES[s] || `${s}-gon`
+  const poly = POLYGON_NAMES[s] || `${s}-gon`
   const Poly = poly[0].toUpperCase() + poly.slice(1)
   const m = n - 2
   const cube =
@@ -824,13 +839,10 @@ function prism(n, s) {
         type: 'flat',
         points: ring,
         edges: ring.map((_, k) => [k, (k + 1) % s]),
-        alt: `A regular ${poly}, with its corners labelled ${s <= 6 ? 'by their two numbers' : 'by the step number k'}.`,
+        alt: `A regular ${poly}, with its corners labeled ${s <= 6 ? 'by their two numbers' : 'by the step number k'}.`,
         height: 160,
       },
-      `the ${poly}: corner $k$ is ${s <= 6 ? 'labelled by its (x₁, x₂)' : 'k steps around the circle'}`.replace(
-        '$k$',
-        'k',
-      ),
+      `the ${poly}: corner k is ${s <= 6 ? 'labeled by its (x₁, x₂)' : 'k steps around the circle'}`,
     ),
   ]
   if (n >= 3) {
@@ -884,13 +896,12 @@ function prism(n, s) {
   ]
   return {
     title: n === 2 ? `Regular ${Poly}` : `${n}D ${Poly} Prism`,
-    name: 'prism',
     subtitle:
       n === 2
         ? `a ${s}-sided polygon`
         : `a ${s}-sided polygon stretched through ${m} more dimension${m === 1 ? '' : 's'}`,
     symbols: ['pm', 'pow', 'trig', 'pi', 'times'],
-    climb: climbBlocks(n, ladder, COPY_MOVE, [], undefined, 2),
+    climb: climbBlocks(n, ladder, { move: COPY_MOVE, minDim: 2 }),
     rule,
     patternHeading: 'The pattern keeps going',
     pattern,
@@ -920,11 +931,8 @@ function sphere(n, sides) {
           .map((k) => `x_${k}^2`)
           .join(' + ')} = 1`
       : `x_1^2 + x_2^2 + \\dots + x_${d}^2 = 1`
-  const climb = climbBlocks(
-    n,
-    ladder,
-    'slice it. Every slice of a sphere is a smaller sphere, one dimension down.',
-    [
+  const climb = climbBlocks(n, ladder, {
+    between: [
       p(
         'Run the climb backwards and you can see it. Cut a ball with a flat sheet and the cut is a circle. A flat creature living in that sheet would watch a ball pass through as a circle that grows, then shrinks. We would see a 4D ball pass through our space the same way: a ball that grows, then shrinks.',
       ),
@@ -936,9 +944,9 @@ function sphere(n, sides) {
         'a ball passing through: small, then big, then small again',
       ),
     ],
-    'The sphere is easiest to understand going the other way. **Slice it: every slice of a sphere is a smaller sphere, one dimension down.**',
-    2,
-  )
+    lead: 'The sphere is easiest to understand going the other way. **Slice it: every slice of a sphere is a smaller sphere, one dimension down.**',
+    minDim: 2,
+  })
   const rule = [
     p(
       n === 2
@@ -947,7 +955,7 @@ function sphere(n, sides) {
     ),
     eqread(
       sumSquares(n),
-      'every point is exactly 1 from the centre. It is Pythagoras with one more square for each direction',
+      'every point is exactly 1 from the center. It is Pythagoras with one more square for each direction',
       true,
     ),
     diagram(
@@ -957,7 +965,7 @@ function sphere(n, sides) {
         points: [{ x: 0.6, y: 0.8, label: '(0.6, 0.8)' }],
         edges: [],
         spokes: [0],
-        alt: 'A circle with one point on it labelled (0.6, 0.8), joined to the centre by a dashed line of length 1.',
+        alt: 'A circle with one point on it labeled (0.6, 0.8), joined to the center by a dashed line of length 1.',
         height: 160,
       },
       '0.6² + 0.8² = 0.36 + 0.64 = 1, so this point is on the circle',
@@ -966,7 +974,7 @@ function sphere(n, sides) {
   if (n >= 4) {
     rule.push(
       note(
-        `What you see on screen is not the true ${n}D sphere. ${COIL_NOTE} So it is not quite the same distance from the centre everywhere.`,
+        `What you see on screen is not the true ${n}D sphere. ${COIL_NOTE} So it is not quite the same distance from the center everywhere.`,
       ),
     )
   }
@@ -984,7 +992,6 @@ function sphere(n, sides) {
   ]
   return {
     title: `${n}D Sphere`,
-    name: 'sphere',
     subtitle:
       n === 2
         ? 'a circle'
@@ -1015,7 +1022,7 @@ function torus(n, sides) {
   if (n === 2) {
     rule.push(
       p(
-        'In 2D there is no room for a tube, so the torus is just the ring: a circle, every point at the same distance from the centre.',
+        'In 2D there is no room for a tube, so the torus is just the ring: a circle, every point at the same distance from the center.',
       ),
       eqread(
         '(x_1, x_2) = (\\cos u, \\sin u)',
@@ -1025,7 +1032,7 @@ function torus(n, sides) {
   } else {
     rule.push(
       p(
-        `A donut surface. Two angles pick a point on it: $u$ goes around the big ring and $v$ goes around the tube. $R = ${R}$ is the distance from the hole's centre to the middle of the tube, and $r = ${r}$ is the tube's radius.`,
+        `A donut surface. Two angles pick a point on it: $u$ goes around the big ring and $v$ goes around the tube. $R = ${R}$ is the distance from the hole's center to the middle of the tube, and $r = ${r}$ is the tube's radius.`,
       ),
       eqread(
         '\\begin{aligned} x_1 &= (R + r\\cos v)\\cos u \\\\ x_2 &= (R + r\\cos v)\\sin u \\\\ x_3 &= r\\sin v \\end{aligned}',
@@ -1034,7 +1041,7 @@ function torus(n, sides) {
       ),
       eqread(
         '\\left(\\sqrt{x_1^2 + x_2^2} - R\\right)^2 + x_3^2 = r^2',
-        "the same donut as one rule: every point is exactly $r$ from the ring's centre circle",
+        "the same donut as one rule: every point is exactly $r$ from the ring's center circle",
         true,
       ),
     )
@@ -1046,7 +1053,7 @@ function torus(n, sides) {
       ),
       eqread(
         '(\\cos u,\\ \\sin u,\\ \\cos v,\\ \\sin v)',
-        'a point is an angle on each circle. Every point is the same distance from the centre, and nothing is stretched',
+        'a point is an angle on each circle. Every point is the same distance from the center, and nothing is stretched',
         true,
       ),
       diagram(
@@ -1072,7 +1079,6 @@ function torus(n, sides) {
   ]
   return {
     title: `${n}D Torus`,
-    name: 'torus',
     subtitle:
       n === 2
         ? 'just a ring'
@@ -1080,14 +1086,10 @@ function torus(n, sides) {
           ? 'a donut surface'
           : 'a donut waved through hidden dimensions',
     symbols: ['trig', 'pi', 'sqrt', 'floor'],
-    climb: climbBlocks(
-      n,
-      ladder,
-      'take a circle and carry it around another circle.',
-      [],
-      undefined,
-      2,
-    ),
+    climb: climbBlocks(n, ladder, {
+      move: 'take a circle and carry it around another circle.',
+      minDim: 2,
+    }),
     rule,
     patternHeading: 'The pattern keeps going',
     pattern,
@@ -1115,7 +1117,6 @@ function mobius(n, sides) {
   )
   return {
     title: 'Möbius Strip',
-    name: 'mobius',
     subtitle: 'a band with one side and one edge',
     symbols: ['trig', 'pi'],
     climb: [
@@ -1129,6 +1130,8 @@ function mobius(n, sides) {
       p(
         'In 2D the most you can do is join the ends with no twist, which gives a flat ring. The half-twist needs the 3rd direction.',
       ),
+      // Keep the first two address blocks (the intro sentence and the list of
+      // addresses) and drop the third, the closing note.
       ...addressBlocks(3, 1).slice(0, 2),
     ],
     rule: [
@@ -1166,6 +1169,10 @@ function mobius(n, sides) {
   }
 }
 
+// Shape builders, keyed by shape type. Each takes (dim, sides) and returns the
+// shape's content: { title, subtitle, symbols, climb, rule, patternHeading,
+// pattern }, where `symbols` are the glossary keys the shape needs and the
+// rest are the blocks of the matching sections.
 const BUILDERS = {
   hypercube,
   simplex,

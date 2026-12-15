@@ -1,16 +1,21 @@
 /**
- * Dev-only performance probe. Load it in a dev-server page, never from the app:
+ * Development tool for measuring rendering performance. The app never imports
+ * it. To use it, run the Vite dev server, open the app in a visible Chrome tab,
+ * and paste this into the DevTools console:
  *
  *   await import('/scripts/perf-probe.js')
  *
- * Exposes window.__perf (needs the dev-only window.__mdv hook from src/main.js):
- *   gpu(n = 20)            -> 'median/p90ms' GPU time per app frame, or 'no-data'
- *   cadence(ms = 2000)     -> real rAF rate, base interval, % of late frames
- *   headroom()             -> cadence while drawing the scene k extra times per
- *                             frame, until more than 25% of frames are late
- *   setShape(name, dim, sides) -> drives the real Shape / Dimensions / Sides controls
- *   mode('Lines'|'Planes') -> clicks the real mode button
- *   env()                  -> GPU renderer, MSAA samples, buffer size, resolution scale
+ * It exposes window.__perf (it needs the dev-only window.__mdv hook from
+ * src/main.js):
+ *   gpu(n = 20)            'median/p90ms' GPU time per app frame, or 'no-data'
+ *   cadence(ms = 2000)     real rAF rate, base interval, % of late frames
+ *   headroom()             cadence while drawing the scene k extra times per
+ *                          frame, until more than 25% of frames are late
+ *   setShape(name, dim, sides)
+ *                          drives the real Shape, Dimensions and Sides controls
+ *   mode('Lines'|'Planes') clicks the real mode button
+ *   env()                  GPU renderer, MSAA samples, buffer size and
+ *                          resolution scale
  *
  * Numbers only mean something in a visible Chrome tab on real hardware.
  */
@@ -19,6 +24,12 @@ const mdv = window.__mdv
 const gl = mdv.renderer.getContext()
 const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2')
 const rawRaf = window.requestAnimationFrame.bind(window)
+
+// A frame is "late" when its interval exceeds the base interval by this factor.
+const LATE_FRAME_FACTOR = 1.4
+// headroom() stops adding extra renders once more than this percentage of
+// frames are late.
+const HEADROOM_LATE_PCT_LIMIT = 25
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -87,10 +98,13 @@ function cadence(ms = 2000) {
     function onFrame(time) {
       if (last) gaps.push(time - last)
       last = time
-      if (performance.now() - start < ms) return void rawRaf(onFrame)
+      if (performance.now() - start < ms) {
+        rawRaf(onFrame)
+        return
+      }
       const sorted = [...gaps].sort((a, b) => a - b)
       const base = percentile(sorted, 0.1)
-      const late = gaps.filter((g) => g > base * 1.4).length
+      const late = gaps.filter((g) => g > base * LATE_FRAME_FACTOR).length
       resolve({
         fps: Math.round((gaps.length * 1000) / (performance.now() - start)),
         baseMs: +base.toFixed(1),
@@ -108,7 +122,7 @@ async function headroom() {
     await sleep(300)
     const c = await cadence(1200)
     out.push(`x${k} ${c.fps}fps base ${c.baseMs}ms late ${c.latePct}%`)
-    if (c.latePct > 25) break
+    if (c.latePct > HEADROOM_LATE_PCT_LIMIT) break
   }
   extraRenders = 0
   return out.join(' | ')
@@ -134,14 +148,9 @@ async function setShape(name, dim, sides) {
   ]) {
     const input = byLabel('input', label)
     if (!input || input.disabled) continue
-    input.focus()
+    // The stepper commits its value on `change`.
     input.value = String(value)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-    )
-    input.blur()
     await sleep(250)
   }
   return `${mdv.state.type} ${mdv.state.dim}D sides=${mdv.state.sides}`

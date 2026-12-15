@@ -6,6 +6,10 @@
   "description": "A visualizer for shapes in 1-8 dimensions, with lines and planes viewing modes.",
   "license": "MIT",
   "author": "Matthew Tennie (https://matthewtennie.com)",
+  "homepage": "https://hypershapes.fun",
+  "bugs": {
+    "url": "https://github.com/matttennie/multi-dim-viz/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/matttennie/multi-dim-viz.git"
@@ -28,6 +32,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "bench": "node scripts/bench-geometry.js",
     "prepare": "husky"
   },
