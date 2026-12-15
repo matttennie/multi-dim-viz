@@ -1,5 +1,5 @@
 :root {
-  --panel-bg: rgba(18, 18, 22, 0.72);
+  --panel-bg: rgba(18, 18, 22, 0.9);
   --panel-border: rgba(255, 255, 255, 0.12);
   --panel-fg: #e8e8ef;
   --panel-fg-dim: #9aa0ad;
@@ -56,8 +56,6 @@ body {
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   color: var(--panel-fg);
   font-size: 13px;
   user-select: none;
@@ -381,8 +379,6 @@ body {
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
   color: var(--panel-fg);
   font-size: 14px;
