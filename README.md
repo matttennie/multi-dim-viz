@@ -47,12 +47,17 @@ host can serve, including from a subdirectory. If you host a copy, keep
 | **Rotate**         | Toggles rigid rotation in ordinary visible space.                                                                                                                                                                     |
 | **Shape Change**   | Toggles the higher-dimensional morph: rotations through the hidden axes plus a depth pulse. Off at 3 dimensions or below (nothing hidden to morph). Turning it off puts the shape back to its plain, undeformed view. |
 | **Projection**     | Perspective (the nested, telescoping look) vs Orthographic (flat and parallel).                                                                                                                                       |
-| **Show the math**  | Opens the Math drawer on the left: plain-language equations for the current shape and projection, with the counts checked against the real geometry. Close it with the x or Escape.                                   |
+| **Show the math**  | Opens the Math drawer on the left. It explains how dimensions work, using the current shape as the worked example, with small diagrams and a plain-English reading of each equation. Close it with the x or Escape.   |
 
 - **Drag** (mouse or touch) to rotate the view. Dragging turns Rotate off. If
   you fling it fast while Rotate is off, it hands motion back to auto-rotate
   when you let go.
 - **Scroll or pinch** to zoom.
+
+**Show the math** explains how the dimensions work, using the shape on screen
+as the worked example:
+
+![The Math drawer open beside a 4D hypercube in Lines mode](docs/screenshots/14-math-drawer.png)
 
 ### Per-shape parameter ranges
 
@@ -84,13 +89,14 @@ the prism are exact n-dimensional constructions.
   share the base color.)
 - **Planes** draws the shape's 2D faces as semi-transparent, double-sided lit
   surfaces, colored the same way as the edges (each face takes the color of
-  its dominant dimension). One external light plays across the faces as the
-  shape morphs. Lighting an N-dimensional projection is hand-wavy by nature.
-  It is just there to make the structure readable.
+  its dominant dimension). A key light and a soft fill light play across the
+  faces as the shape morphs. Lighting an N-dimensional projection is hand-wavy
+  by nature. It is just there to make the structure readable.
 
 ## How it works
 
-Each frame runs the same pipeline:
+The pipeline has four steps. The first runs only when you change the shape,
+dimensions or sides. The other three run every frame:
 
 1. **Generate** the shape as N-dimensional vertices, edges and faces
    (`src/geometry/shapes.js`), centered and scaled to a unit radius.
@@ -112,7 +118,7 @@ loop.
 ## Development
 
 ```bash
-npm run test   # geometry checks, closed-form counts, motion logic
+npm run test   # geometry, motion, colors, Math drawer content, adaptive resolution
 npm run bench  # CPU-side rotate/project benchmark for the worst-case settings
 npm audit      # dependency advisory check
 ```
@@ -120,9 +126,10 @@ npm audit      # dependency advisory check
 CI (`.github/workflows/ci.yml`) runs the format check, tests and build on
 every push, then deploys `dist/` to GitHub Pages from `main`.
 
-`npm install` also sets up a pre-commit hook (via Husky) that runs Prettier
-and the tests. Format with `npx prettier --write .`. If you add or rename
-files, regenerate the repo map with `python3 scripts/generate-repo-map.py`.
+`npm install` also sets up a pre-commit hook (via Husky) that runs the
+Prettier check (`npm run format:check`, which CI also runs) and the tests.
+Format with `npm run format`. If you add or rename files, regenerate the repo
+map with `python3 scripts/generate-repo-map.py`.
 
 ### Project layout
 
@@ -134,25 +141,37 @@ src/
   math/motion.js        Shape Change morph logic (hidden-depth pulse)
   math/explain.js       plain-language math text for the current shape
   render/colors.js      dimension -> color mapping
+  render/adaptiveResolution.js  lowers render resolution when frames run late,
+                        restores it when they recover
   render/linesRenderer.js   edges as colored line segments
   render/planesRenderer.js  faces as lit translucent surfaces
   ui/panel.js           the top-right control panel
   ui/mathPanel.js       the Math drawer (renders explain.js with KaTeX)
-  ui/fps.js             rolling FPS meter
+  ui/mathDiagrams.js    small SVG diagrams for the Math drawer
+  ui/fps.js             smoothed FPS meter (exponential moving average)
   style.css
 tests/
   geometry.test.js      shape invariants, budgets, closed-form math checks
   motion.test.js        morph plane ownership and deformation contracts
   explain.test.js       Math drawer TeX renders, and its counts and curve
                         equations match the real geometry
+  adaptiveResolution.test.js  resolution controller steps down and back up
+  colors.test.js        color mapping and dominant-axis rules
 scripts/
   bench-geometry.js     CPU-side worst-case rotate/project benchmark
+  perf-probe.js         browser-side frame-timing probe for the dev server
+  generate-repo-map.py  regenerates .repo-map, a structural summary of the code
+docs/
+  design/math-drawer.md design note for the Math drawer (plus a static mockup)
+  screenshots/          images used in this README
+  roadmap.md            planned work
 public/
   THIRD-PARTY-NOTICES.txt   ships with the build (Three.js and KaTeX license notices)
 ```
 
-`.claude/skills/` has a recipe that AI coding agents use to check changes
-end-to-end in a browser. It also works as a manual QA checklist.
+`.claude/skills/` has a browser-driving recipe (written for the Playwright MCP
+tools) for checking changes end to end. The flows it lists also work as a
+manual QA checklist.
 
 ### Geometry and performance caps
 
@@ -163,6 +182,11 @@ segments, and hard budgets of 5,000 vertices and 20,000 triangles.
 some future change blows past the budgets. The render loop is capped near
 60fps, and the budgets are set so every option stays well above 30fps on a
 normal desktop.
+
+Resolution adapts too. When frames run late (for example in Planes mode
+zoomed right in, or on a slow GPU), the app renders at 75% or 50% of full
+resolution. It climbs back once frames are on time again
+(`src/render/adaptiveResolution.js`).
 
 ### Design notes
 

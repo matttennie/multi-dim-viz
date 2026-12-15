@@ -6,7 +6,7 @@ description: Build/launch/drive recipe for verifying multi-dim-viz changes end-t
 # Verifying multi-dim-viz
 
 Vite single-page app, no backend. Surface = the rendered WebGL canvas + the
-top-right control panel.
+top-right control panel + the Math drawer on the left.
 
 ## Launch
 
@@ -18,9 +18,10 @@ npm run dev -- --port 5199 --strictPort   # run in background
 ## Drive (Playwright MCP)
 
 - `browser_navigate` to the URL, then `browser_snapshot` — the panel is fully
-  accessible (roles/labels): `checkbox "Rotate"`, `checkbox "Shape Change"`,
-  `spinbutton "Dimensions"`, `combobox "Shape"`, `button "Persp"/"Ortho"`,
-  `button "Lines"/"Planes"`.
+  accessible (roles/labels): `switch "Rotate"`, `switch "Shape Change"`,
+  `spinbutton "Dimensions"`, `combobox "Shape"`, `button "Persp"/"Ortho"`
+  (group "Projection"), `button "Lines"/"Planes"` (group "View mode"),
+  `button "Show the math"` (reads "Hide the math" while the drawer is open).
 - The scene is WebGL, so evidence = screenshots. Motion evidence: two
   screenshots ~1.5–2.5s apart (use `browser_evaluate` with a setTimeout
   promise to wait). Dev builds expose `window.__mdv = { THREE, renderer,
@@ -44,14 +45,22 @@ npm run dev -- --port 5199 --strictPort   # run in background
   frame (no stale deformation).
 - Shape switch to Möbius (fixed 3D) re-disables Shape Change without
   clearing its checked state.
-- Stress: hypercube at 8D with both toggles on — expect ~40–60 FPS
-  (headless/software GL is slower than real hardware).
+- Math drawer: "Show the math" opens it on the left, and the two credits
+  links at the bottom-left slide to the drawer's right edge so they stay
+  visible. Escape or the x closes it and returns focus to the button. With
+  the Shape dropdown open, the first Escape closes only the dropdown.
+- Shape dropdown keyboard: arrow keys move, Home/End select first/last; Tab or
+  Escape closes it.
+- Resolution scaling: in Planes mode zoomed right in, `__mdv.resolution.scale`
+  may drop to 0.75 or 0.5, and returns to 1 a few seconds after zooming out.
 
 ## Gotchas
 
-- Unit tests (`npx vitest run`) cover geometry budgets and the pure motion
-  logic in `src/math/motion.js` — they are not a substitute for driving the
-  canvas.
+- Unit tests (`npx vitest run`) cover geometry budgets, the pure motion logic
+  in `src/math/motion.js`, color mapping, the Math drawer content and the
+  adaptive-resolution controller — they are not a substitute for driving the
+  canvas. In a checkout with worktrees under `.claude/worktrees/`, use
+  `npx vitest run --dir tests` so the worktrees' test copies are not picked up.
 - Dragging the canvas intentionally switches Rotate off (documented UX);
   don't mistake it for a regression while driving with a mouse.
 
